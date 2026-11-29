@@ -121,18 +121,59 @@ answers 401 for job logs without one, even on public projects.
 Running `explain` again on the same log with the same settings is answered from the local
 cache, with no model call. Useful flags: `--format markdown|json` (Markdown for PR comments and job summaries, JSON for
 agents and scripts), `--no-llm` (just the selected lines), `--budget 4000` (excerpt size in
-tokens), `--rerank` (one extra model call to re-rank candidate blocks), `--no-redact`,
+tokens), `--diff-base origin/main` or `--diff pr.diff` (which changed files the failure
+points at, below), `--rerank` (one extra model call to re-rank candidate blocks), `--no-redact`,
 `--show-excerpt`, `-v`.
 
 Exit codes: `0` diagnosed with at least one verified citation (or `--no-llm`), `1` the model
 could not produce a verified diagnosis (the selected lines are still printed), `2` bad input
 or configuration.
 
+### Which change broke it?
+
+Give it the diff that was built and it ranks the changed files by how the log points at
+them: stack frames, tracebacks, `path:line` compiler and linter output, class names, failing
+tests named after a file. A log line inside a changed hunk counts most.
+
+```bash
+ci-pinpoint explain <run URL or log> --diff-base origin/main   # git diff origin/main...HEAD
+git diff main...feature | ci-pinpoint explain build.log --diff -
+```
+
+On the real failure from the top of this page, with the diff of the commit CI built
+(real output, `--no-llm`, long lines cut here):
+
+```console
+$ ci-pinpoint explain spring-config-unknown-pii-type.log.gz --diff 15a605c.diff --no-llm
+  Changes the log points at (diff 15a605c.diff: 8 file(s), +542 -38)
+     12.0  enricher-spring-boot-starter/src/main/java/.../spring/PipelineRegistry.java  modified +23 -1
+           L2590 stack frame PipelineRegistry.java:164 is inside the changed hunk @@ -144,7 +149,24 @@
+           L2591 stack frame PipelineRegistry.java:153 is inside the changed hunk @@ -144,7 +149,24 @@
+     12.0  enricher-spring-boot-starter/src/main/java/.../spring/EnricherAutoConfiguration.java  modified +19 -12
+           L2583 stack frame EnricherAutoConfiguration.java:310 is inside the changed hunk @@ -297,6 +291,19 @@
+      5.0  enricher-spring-boot-starter/src/test/java/.../spring/EnricherAutoConfigurationTest.java  modified +145 -2
+      1.2  enricher-spring-boot-starter/src/main/java/.../spring/ProviderFactory.java  added +130 -0
+    4 changed file(s) are not referenced by the log
+```
+
+The fixing commit changed `PipelineRegistry.java` (and `EnricherProperties.java`, which the
+log never names). With a model, the top suspects and the changed lines around where the log
+points are shown to it, and it may answer with one of their ids as the `culprit`; an answer
+that is not one of the listed ids is dropped. When the failure points at no changed file,
+the brief says the cause may be outside the change (a flaky test, a service, an earlier
+commit) instead of guessing. On the six real failures in the fixtures, the top suspect is a
+file the fixing commit changed again in 6 of 6, against 3 of 6 for "the changed file named
+on the most log lines"; those six cases were used while building it, so read that as a
+worked example, not a measurement ([ADR 0007](docs/adr/0007-link-failures-to-the-diff-deterministically-then-let-the-model-pick.md),
+`scripts/changes_report.py`).
+
 ### From a coding agent (MCP)
 
 `ci-pinpoint mcp` is an MCP server over stdio with four tools: `diagnose_run` (the brief),
 `get_excerpt` (the selected lines, no model), `search_log` and `get_log_lines` (to follow a
-citation). The agent gets a few-KB brief instead of the raw log. In Claude Code:
+citation). The agent gets a few-KB brief instead of the raw log; with `diff_base` (for
+example `origin/main`), `diagnose_run` also says which of the branch's changed files the
+failure points at. In Claude Code:
 
 ```bash
 claude mcp add ci-pinpoint --env GITHUB_TOKEN=$(gh auth token) \
@@ -178,15 +219,22 @@ adds an annotation per failed job, and exposes the brief as outputs:
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      contents: read # for the checkout
     steps:
+      - uses: actions/checkout@v4 # only for diff-base
+        with:
+          fetch-depth: 0
       - uses: xeeshan16/ci-pinpoint
+        with:
+          diff-base: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }} # optional
 ```
 
 Without a model configured it reports the selected log lines only (a hosted runner has no
 local Ollama). Inputs: `source` (defaults to the current run), `provider`, `model`,
-`base-url`, `budget`, `no-llm`, `annotate`, `github-token`. Outputs: `brief-json`,
+`base-url`, `budget`, `no-llm`, `annotate`, `github-token`, `diff-base` (rank the changed
+files the failure points at; a base missing from the checkout only warns). Outputs: `brief-json`,
 `summary`, `diagnosed`. More in [examples/workflows](examples/workflows), including a
 `workflow_run` variant for explaining another workflow's failures. Outputs contain model
 text derived from the log: pass them to scripts through `env`, never inline with `${{ }}`.
@@ -239,6 +287,10 @@ flowchart LR
     F -->|invalid or unverifiable| E
     F --> H[output checks<br/>steered? risky fix?]
     H --> G[brief: text / Markdown / JSON<br/>with warnings]
+    X[diff that was built<br/>--diff / --diff-base] -.->|optional| L[link log references<br/>to changed hunks]
+    D -.-> L
+    L -.->|top suspects, ids,<br/>redacted hunks| E
+    L -.-> G
     G --> O1[CLI]
     G --> O2[MCP tools<br/>for coding agents]
     G --> O3[GitHub Action<br/>job summary + annotations]
@@ -276,6 +328,11 @@ flowchart LR
    wrong line number with a unique verbatim match is corrected and flagged; anything else
    is dropped and counted. Lines that read like instructions to a model can never be
    evidence, and the answer itself is checked for signs it was steered (below).
+7. **Link to the change (optional).** With a diff, file references in the log (tracebacks,
+   JVM frames and class names, `path:line` output, pytest node ids, test names) are
+   resolved to changed files and scored, most for a line inside a changed hunk and near
+   the failure. The top suspects and their changed lines go to the model, which may blame
+   one by id; the brief lists the suspects with their evidence either way.
 
 Design decisions are recorded in [docs/adr](docs/adr).
 
@@ -447,6 +504,11 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
 - **A small MCP protocol layer instead of the SDK** ([ADR 0005](docs/adr/0005-mcp-server-without-the-sdk.md)):
   two runtime dependencies and a fast start, tested against the official SDK client; the
   cost is following protocol revisions by hand.
+- **Link to the diff first, let the model pick second** ([ADR 0007](docs/adr/0007-link-failures-to-the-diff-deterministically-then-let-the-model-pick.md)).
+  The whole diff would outweigh the excerpt and nothing would check the answer, so the
+  linking is deterministic and the model only chooses among listed suspects. The cost: a
+  culprit the log never refers to (a changed default whose effect shows up elsewhere) can
+  only be context, not the answer.
 - **Cost accounting always on, OpenTelemetry opt-in** ([ADR 0006](docs/adr/0006-observability-and-cost-accounting.md)).
 
 ## Limitations
@@ -459,6 +521,10 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
 - Embedding and LLM re-ranking exist but are off by default: embeddings add under a point
   of recall on LogChunks, and an LLM re-rank costs about 30 s per call on a CPU runner and
   did not help with a 3B model.
+- Diff linking was built against six real failures from one Java project; its weights
+  are reasoned, not fitted, and the model's culprit pick has not been measured at scale.
+  It needs file references in the log: a failure that names no file (a timeout, a missing
+  service) points at nothing, by design.
 - Small local models are weak at the category field (2 of 6 right on the labelled logs with
   `qwen2.5:3b`); treat it as a hint. Citations and the root cause are the useful part.
 - Token counts for the excerpt are estimates (3.5 characters per token), not tokenizer-exact;

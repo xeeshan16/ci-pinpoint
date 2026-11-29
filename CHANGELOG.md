@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Which change broke it: `explain --diff PATH|-` and `--diff-base REF` read the diff that
+  was built (`git diff REF...HEAD`) and rank the changed files by how the log refers to
+  them (Python tracebacks, JVM frames and class names, `path:line` compiler and linter
+  output, pytest node ids, tests named after a file). A log line inside a changed hunk
+  counts most. The brief's new `changes` section lists the suspects with the log lines
+  behind them, works without a model, and says so when the failure points at no changed
+  file. With a model, the top suspects and their hunks are shown to it (redacted, fenced,
+  instruction-like lines withheld) and it may name a `culprit`, kept only when it is one of
+  the listed ids. See ADR 0007.
+- The GitHub Action takes `diff-base` (it warns and carries on when the revision is not in
+  the checkout) and the MCP `diagnose_run` tool takes `diff_base`.
+- Fixtures: the diff of the commit CI built for each of the six real kafka-llm-enricher
+  failures, labelled with the files the fixing commit changed again, and
+  `scripts/changes_report.py`, which compares the top suspect, a grep baseline and the
+  model's pick on them (run in CI without a model and in the real-model workflow).
+
 ## [0.1.0] - 2026-11-14
 
 First release: a CLI, an MCP server and a GitHub Action that find the lines that broke a

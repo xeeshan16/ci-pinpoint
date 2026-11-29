@@ -18,11 +18,19 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 - **Per-test failures as separate findings.** A job with 19 failing tests gets one
   diagnosis today. Group failures by exception template and diagnose each group, so an
   agent can fix them one by one.
-- **Diff-aware diagnosis.** Given the PR diff (or `git diff` of the failing commit),
-  rank the files the cited lines implicate and say which change most likely broke the
-  build.
+- **A labelled set of failures with their diffs.** Diff-aware diagnosis (below) was built
+  against six real failures from one Java project. Mine failed runs of public pull
+  requests whose next commit fixed the build, across languages, label the fixed files, and
+  report top-1 and top-3 accuracy of the linking and the model's pick against the grep
+  baseline, so the reference weights can be measured and tuned.
 - **MCP protocol 2026-07-28.** Support the newer handshake and `server/discover` so
   clients that only speak it can connect (today the server relies on their fallback).
+
+## Done since v0.1.0
+
+- **Diff-aware diagnosis** (unreleased): `--diff` / `--diff-base`, the action's
+  `diff-base` input and the MCP `diff_base` argument rank the changed files the log points
+  at, and the model may blame one of them ([ADR 0007](adr/0007-link-failures-to-the-diff-deterministically-then-let-the-model-pick.md)).
 
 ## Later
 

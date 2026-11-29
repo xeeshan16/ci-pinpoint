@@ -22,9 +22,17 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read # download the failed jobs' logs
+      contents: read # check out the repository for diff-base
     steps:
+      # Optional: with the history checked out, diff-base ranks the changed files the
+      # failure points at (on pull requests, against the base branch).
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: xeeshan16/ci-pinpoint
         id: pinpoint
+        with:
+          diff-base: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
         env:
           # Optional. Without a model the summary shows the selected log lines only.
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

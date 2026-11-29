@@ -553,3 +553,56 @@ clean-clone quick-start check, and the `v0.1.0` tag.
   rather than the tag, so they work either way.
 
 **Next:** see [ROADMAP.md](ROADMAP.md).
+
+## Maintenance — 2026-11-29: which change broke it
+
+Picked from the roadmap ("diff-aware diagnosis"): nothing in the README was pending, CI was
+green on `main`, and of the v0.2 items this is the one a reviewer feels on every red pull
+request.
+
+**Built**
+- `ci_pinpoint.changes`: a unified-diff parser (git and plain `diff -u`, renames, deletions,
+  binary files, new-side line numbers), `git diff BASE...HEAD` with the revision checked
+  so it can never be an option, and the linking: file references in the log (Python
+  tracebacks, JVM frames and fully qualified class names, `path:line[:col]` and
+  `path(line,col)` compiler and linter output, pytest node ids, tests named after a file)
+  resolved to changed files and scored by strength and by where in the log they are. A
+  line inside a changed hunk counts most; see ADR 0007 for the weights.
+- With a model, the top suspects get ids and up to ten changed lines centred on where the
+  log points, inside their own fence, redacted, with instruction-like lines withheld; the
+  model answers `culprit` with an id or `none`, after its citations, and anything else is
+  dropped with a warning. The prompt and schema change only when a diff is given
+  (`diagnose-v4+changes-v1`), so cached briefs and earlier measurements stay valid.
+- `explain --diff PATH|-` and `--diff-base REF`; a `changes` section in the text, Markdown
+  and JSON briefs, the culprit in the annotation; the action's `diff-base` input (warns
+  and carries on when the revision is missing from the checkout); `diff_base` on the MCP
+  `diagnose_run` tool.
+- Fixtures: for the six real kafka-llm-enricher failures, the diff of the commit each CI
+  run built, labelled with the files the fixing commit changed again (none, for the smoke
+  test failure, whose cause predates its commit). `scripts/changes_report.py` compares the
+  top suspect, a grep baseline (the changed file named on the most log lines) and the
+  model's pick.
+
+**Found along the way**
+- Two files in one stack trace tied on score; the tie now goes to the file with more log
+  lines inside its changed hunks.
+- A commit message in a printed event payload made a docs file a "suspect"; references far
+  from the failure now need a score of 1.0 to count.
+- An absolute path to a top-level file (`/srv/app/calc.py`) did not match `calc.py`, and a
+  path ending in both `calc.py` and `src/calc.py` credited both; absolute references may now
+  end in any repository path (not inside site-packages, node_modules and the like), and the
+  longest match wins.
+- The suspects beyond the first five were labelled "not referenced" in the prompt; they are
+  now listed as referenced but not shown.
+
+**Measured** (no model, the six worked examples, which were used while building): the top
+suspect is a file the fixing commit changed again, or "none" where it changed nothing from
+the commit, in 6 of 6; the grep baseline gets 3 of 6. The model's pick is recorded by the
+real-model workflow; with only six cases it is a smoke test, not an accuracy number.
+
+**Verified**
+- Locally: ruff, ruff format, mypy strict, 481 tests (2 live API tests skipped), 95%
+  coverage; the wheel built and installed into a clean venv blames `PipelineRegistry.java`
+  on the spring-config failure with `--diff -`; `scripts/action-explain.sh` run by hand in a
+  scratch repository with a present, an empty and a missing `diff-base`.
+- The action's `diff-base` paths and the wheel check run in CI.

@@ -51,6 +51,22 @@ hostile instruction, not evidence.
   can still be fooled. The verifier is the backstop — an unverifiable claim is dropped, so
   a successful injection degrades to "no diagnosis", not "confident wrong diagnosis".
 
+### 1b. Prompt injection from the diff
+With `--diff`, `--diff-base`, the action's `diff-base` input or the MCP `diff_base`
+argument, changed lines from the pull request reach the model too, and a pull request
+from a fork writes them.
+
+- Changed lines are redacted, clipped and defused like log lines, and shown inside their
+  own nonce fence introduced as untrusted. Lines that read like instructions to a model
+  are withheld from the prompt and counted in the brief's warnings.
+- The model can only blame a change by its listed id (`C1`, `C2`, ...); anything else is
+  dropped with a warning, so an injected line cannot make the brief blame a file the log
+  does not point at.
+- `--diff-base` and `diff_base` are passed to `git diff` as a revision only: values that
+  start with `-` or contain whitespace are refused, and git runs with `--no-ext-diff
+  --no-textconv`, so a crafted value cannot add options or run a configured diff driver.
+  The MCP server runs it in its first allowed directory.
+
 ### 2. Fabricated or mis-attributed evidence
 A model may cite a line that is not in the log, or cite the wrong number.
 

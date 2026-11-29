@@ -20,6 +20,13 @@ one by part of its name or its id. `diagnose_run` and `get_excerpt` also take
 `budget_tokens` (default 2,000). A fetched log stays in memory (last 8 sources), so a
 search after a diagnosis does not download it again.
 
+`diagnose_run` also takes `diff_base`, a git revision such as `origin/main`. The server runs
+`git diff <diff_base>...HEAD` in its first allowed directory (the repository the agent is
+working in), and the brief lists the changed files the log points at, with the log line and
+hunk behind each; the model may name one as the culprit. An agent that broke CI on its own
+branch can ask *"CI failed on <run URL>; which of my changes did it?"* and get the file and
+the line back.
+
 `diagnose_run` sends progress notifications when the client asks for them, and returns
 `structuredContent` (the brief as JSON, without the excerpt) to clients on protocol
 2025-06-18 or later. If no model is configured or reachable, it still returns the selected
