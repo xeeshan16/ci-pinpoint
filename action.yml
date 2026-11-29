@@ -42,6 +42,16 @@ inputs:
     description: Only select log lines; never call a model.
     required: false
     default: "false"
+  diff-base:
+    description: >-
+      Optional git revision the failing change started from, for example
+      `origin/main` (the pull request's base branch, github.base_ref) or the commit before
+      a push (github.event.before). The brief then lists the changed files the log points at, and the model may
+      name the culprit. Needs the repository checked out with enough history
+      (actions/checkout with fetch-depth: 0); when the revision is missing, the action
+      warns and diagnoses without the diff.
+    required: false
+    default: ""
   annotate:
     description: Add a notice annotation per failed job to the run page.
     required: false
@@ -89,6 +99,7 @@ runs:
         INPUT_BASE_URL: ${{ inputs.base-url }}
         INPUT_BUDGET: ${{ inputs.budget }}
         INPUT_NO_LLM: ${{ inputs.no-llm }}
+        INPUT_DIFF_BASE: ${{ inputs.diff-base }}
         INPUT_ANNOTATE: ${{ inputs.annotate }}
         CI_PINPOINT_CACHE_DIR: ${{ runner.temp }}/ci-pinpoint-cache
       run: bash "$GITHUB_ACTION_PATH/scripts/action-explain.sh"

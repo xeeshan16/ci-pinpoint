@@ -18,6 +18,16 @@ args=(explain "$source_ref" --format text --show-excerpt --json-out "$json_out")
 [[ -n "${INPUT_MODEL:-}" ]] && args+=(--model "$INPUT_MODEL")
 [[ -n "${INPUT_BASE_URL:-}" ]] && args+=(--base-url "$INPUT_BASE_URL")
 
+diff_base="${INPUT_DIFF_BASE:-}"
+if [[ -n "$diff_base" ]]; then
+  # A missing base (shallow checkout, first push of a branch) should not cost the brief.
+  if [[ "$diff_base" != -* ]] && git merge-base -- "$diff_base" HEAD >/dev/null 2>&1; then
+    args+=(--diff-base "$diff_base")
+  else
+    echo "::warning title=ci-pinpoint::diff-base '$diff_base' is not available in this checkout (use actions/checkout with fetch-depth: 0); diagnosing without the diff."
+  fi
+fi
+
 no_llm="${INPUT_NO_LLM:-false}"
 if [[ -n "${INPUT_PROVIDER:-}" ]]; then
   args+=(--provider "$INPUT_PROVIDER")

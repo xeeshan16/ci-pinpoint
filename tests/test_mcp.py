@@ -554,3 +554,35 @@ def test_example_client_configs_start_the_mcp_command(name: str) -> None:
     assert server["command"] == "uvx"
     assert server["args"][-2:] == ["ci-pinpoint", "mcp"]
     assert "GITHUB_TOKEN" in server["env"]
+
+
+def test_diagnose_run_with_diff_base_names_the_changed_file(tmp_path: Path) -> None:
+    from .test_changes import _git
+
+    _git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / "calc.py").write_text("def add(a, b):\n    return a + b\n")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "base")
+    _git(tmp_path, "checkout", "-q", "-b", "feature")
+    (tmp_path / "calc.py").write_text("def add(a, b):\n    return a - b\n")
+    _git(tmp_path, "commit", "-q", "-am", "break it")
+    (tmp_path / "ci.log").write_text(
+        "Traceback (most recent call last):\n"
+        f'  File "{tmp_path}/calc.py", line 2, in add\n'
+        "AssertionError: add(2, 2) returned 0\n"
+        "##[error]Process completed with exit code 1.\n"
+    )
+    box = _toolbox(tmp_path, chat=FakeChat())
+    schema = _tool(box, "diagnose_run").input_schema
+    assert "diff_base" in schema["properties"]
+    result = _run_tool(box, "diagnose_run", {"source": "ci.log", "diff_base": "main"})
+    assert not result.is_error, result.text
+    assert "**Likely culprit:** `calc.py`" in result.text
+    assert result.structured is not None
+    brief = result.structured["briefs"][0]
+    assert brief["changes"]["suspects"][0]["path"] == "calc.py"
+    assert "inside the changed hunk" in brief["changes"]["suspects"][0]["evidence"][0]["reason"]
+    assert brief["diagnosis"]["culprit"] == {"id": "C1", "path": "calc.py"}
+    bad = _run_tool(box, "diagnose_run", {"source": "ci.log", "diff_base": "nope"})
+    assert bad.is_error
+    assert "git diff nope...HEAD failed" in bad.text

@@ -56,6 +56,11 @@ jobs:
           for i in $(seq 1 60); do curl -sf http://localhost:11434/api/tags > /dev/null && break; sleep 1; done
           ollama --version
       - run: ollama pull "$MODEL" && ollama pull "$EMBED_MODEL"
+      - name: blame a change (the diff each real failure was built from)
+        run: |
+          uv run python scripts/changes_report.py --provider ollama --model "$MODEL" \
+            --out reports/changes
+          cat reports/changes/report.md >> "$GITHUB_STEP_SUMMARY"
       - name: an agent session over MCP (official SDK client, real model)
         run: |
           uv run python scripts/mcp_session.py --provider ollama --model "$MODEL" --out reports/mcp

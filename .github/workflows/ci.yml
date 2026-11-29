@@ -115,11 +115,27 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2 # diff-base below needs the parent commit
       - name: a log file, no model configured
         id: file
         uses: ./
         with:
           source: tests/fixtures/logs/smoke-test-missing-metrics.log.gz
+      - name: with the change that was built (diff-base)
+        id: diff
+        uses: ./
+        with:
+          source: tests/fixtures/logs/smoke-test-missing-metrics.log.gz
+          diff-base: HEAD~1
+          no-llm: "true"
+      - name: a diff-base that is not in the checkout only warns
+        id: nobase
+        uses: ./
+        with:
+          source: tests/fixtures/logs/smoke-test-missing-metrics.log.gz
+          diff-base: origin/no-such-branch
+          no-llm: "true"
       - name: a real failed run of another public repository (fake provider)
         id: run
         uses: ./
@@ -133,6 +149,8 @@ jobs:
           RUN_DIAGNOSED: ${{ steps.run.outputs.diagnosed }}
           RUN_SUMMARY: ${{ steps.run.outputs.summary }}
           RUN_JSON: ${{ steps.run.outputs.brief-json }}
+          DIFF_JSON: ${{ steps.diff.outputs.brief-json }}
+          NOBASE_JSON: ${{ steps.nobase.outputs.brief-json }}
         run: |
           set -x
           test "$FILE_DIAGNOSED" = false
@@ -149,6 +167,10 @@ jobs:
           assert [b["job_name"] for b in briefs] == ["docker image, compose demo smoke test"]
           assert briefs[0]["failed_steps"] == ["Smoke test"]
           assert briefs[0]["diagnosis"]["provider"] == "fake"
+          changes = json.load(open(os.environ["DIFF_JSON"]))[0]["changes"]
+          assert changes["source"] == "git diff HEAD~1...HEAD", changes
+          assert changes["files_changed"] >= 1, changes
+          assert json.load(open(os.environ["NOBASE_JSON"]))[0]["changes"] is None
           PY
 
   package:
@@ -183,6 +205,16 @@ jobs:
           PY
           gzip -dc tests/fixtures/logs/format-check-diff.log.gz | /tmp/clean/bin/ci-pinpoint explain - --no-llm > reports/stdin.txt
           grep -q "Code is not formatted" reports/stdin.txt
+          gzip -dc tests/fixtures/diffs/15a605c.diff.gz | /tmp/clean/bin/ci-pinpoint explain \
+            tests/fixtures/logs/spring-config-unknown-pii-type.log.gz --diff - --provider fake \
+            --format json > reports/diff.json
+          python3 - <<'PY'
+          import json
+          brief = json.load(open("reports/diff.json"))
+          top = brief["changes"]["suspects"][0]["path"]
+          assert top.endswith("/PipelineRegistry.java"), top
+          assert brief["diagnosis"]["culprit"]["path"] == top, brief["diagnosis"]["culprit"]
+          PY
           /tmp/clean/bin/ci-pinpoint eval --dataset manifest --data tests/fixtures/logs \
             --out reports/eval-wheel --fail-under 1.0 > /dev/null
       - name: fixture smoke report (fake provider)
@@ -190,10 +222,11 @@ jobs:
           uv run python scripts/fixture_report.py --provider fake --out reports/fixtures
           uv run python scripts/selection_report.py --embedder fake --out reports/selection
           uv run python scripts/injection_report.py --provider fake --out reports/injection
+          uv run python scripts/changes_report.py --no-llm --require --out reports/changes
           uv run ci-pinpoint eval --dataset manifest --data tests/fixtures/logs --rerank \
             --provider fake --out reports/eval-rerank-fake > /dev/null
           cat reports/fixtures/report.md reports/selection/selection.md \
-            reports/injection/report.md >> "$GITHUB_STEP_SUMMARY"
+            reports/injection/report.md reports/changes/report.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

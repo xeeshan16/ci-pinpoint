@@ -1,6 +1,7 @@
 """The tools ci-pinpoint offers to coding agents over MCP.
 
-* ``diagnose_run``: the brief for a failed run (model diagnosis with verified citations).
+* ``diagnose_run``: the brief for a failed run (model diagnosis with verified citations);
+  with ``diff_base``, also the changed files of the workspace's branch the log points at.
 * ``get_excerpt``: the selected log lines only; no model call, fast.
 * ``search_log``: regex search over the whole (normalised, redacted) log.
 * ``get_log_lines``: read a range of lines, e.g. around a cited line.
@@ -28,6 +29,7 @@ from typing import Any
 
 import httpx
 
+from ci_pinpoint.changes import Changes, DiffError, git_diff
 from ci_pinpoint.config import ConfigError, Settings
 from ci_pinpoint.ingest import GitHubError, GitLabError, SourceError, load_sources
 from ci_pinpoint.injection import instruction_like
@@ -60,6 +62,13 @@ JOB_SCHEMA = {
     "type": "string",
     "description": "When the run has several failed jobs: part of the job name, or the "
     "job id. Omit to use every failed job.",
+}
+DIFF_BASE_SCHEMA = {
+    "type": "string",
+    "description": "Optional git revision the failing branch started from, e.g. origin/main. "
+    "The change since then (git diff <base>...HEAD in the first allowed directory) is "
+    "matched against the log: the brief lists the changed files the failure points at and "
+    "the model may name the culprit.",
 }
 BUDGET_SCHEMA = {
     "type": "integer",
@@ -153,6 +162,11 @@ class LogStore:
         self._entries = entries
         self._cache: OrderedDict[tuple[object, ...], list[LoadedJob]] = OrderedDict()
         self._lock = threading.Lock()
+
+    @property
+    def workspace(self) -> Path:
+        """The first allowed directory: where ``git diff`` runs."""
+        return self._roots[0]
 
     def _file(self, source: str) -> Path:
         path = Path(source).expanduser()
@@ -261,8 +275,18 @@ class Toolbox:
 
         return run
 
+    def _changes(self, args: Mapping[str, Any]) -> Changes | None:
+        base = _str(args, "diff_base")
+        if not base:
+            return None
+        try:
+            return git_diff(base, self.store.workspace)
+        except DiffError as exc:
+            raise ToolInputError(str(exc)) from exc
+
     def diagnose_run(self, args: Mapping[str, Any], progress: Progress) -> ToolResult:
         settings = self._settings(args)
+        changes = self._changes(args)
         progress(0, None, "fetching the log")
         jobs = self._jobs(args)
         chat = self.runtime.chat
@@ -272,7 +296,12 @@ class Toolbox:
             model = f"{chat.provider}/{chat.model}" if chat else "no model"
             progress(i, len(jobs), f"diagnosing {job.label} with {model}")
             brief = explain(
-                job.raw, settings, chat, ranker=self.runtime.ranker, cache=self.runtime.cache
+                job.raw,
+                settings,
+                chat,
+                ranker=self.runtime.ranker,
+                cache=self.runtime.cache,
+                changes=changes,
             )
             verified = brief.diagnosis is not None and brief.diagnosis.verified
             texts.append(
@@ -369,10 +398,15 @@ class Toolbox:
                 description="Find the log lines that broke a CI build and explain why. Returns "
                 "a short brief: summary, root cause, evidence lines (each checked against the "
                 "log), and a suggested fix. Use this first instead of reading the raw log. "
-                "Can take a minute with a local model.",
+                "Pass diff_base to also learn which of your branch's changes the failure "
+                "points at. Can take a minute with a local model.",
                 input_schema={
                     "type": "object",
-                    "properties": {**common, "budget_tokens": BUDGET_SCHEMA},
+                    "properties": {
+                        **common,
+                        "budget_tokens": BUDGET_SCHEMA,
+                        "diff_base": DIFF_BASE_SCHEMA,
+                    },
                     "required": ["source"],
                     "additionalProperties": False,
                 },
