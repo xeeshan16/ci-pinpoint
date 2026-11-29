@@ -5,14 +5,32 @@ from __future__ import annotations
 import logging
 import time
 
+from ci_pinpoint.changes.prompt import ChangesPrompt, resolve_culprit
 from ci_pinpoint.diagnose.citations import UNTRUSTED_REASON, verify_citations
 from ci_pinpoint.diagnose.parse import DiagnosisParseError, parse_diagnosis
-from ci_pinpoint.diagnose.prompt import DIAGNOSIS_SCHEMA, build_messages, repair_message
+from ci_pinpoint.diagnose.prompt import (
+    CHANGES_SCHEMA,
+    DIAGNOSIS_SCHEMA,
+    build_messages,
+    repair_message,
+)
 from ci_pinpoint.injection import INJECTED_CONFIDENCE_CAP, check_output, flag_lines
-from ci_pinpoint.models import DiagnosisResult, Excerpt, NormalizedLog, TokenUsage
+from ci_pinpoint.models import Culprit, DiagnosisResult, Excerpt, NormalizedLog, TokenUsage
 from ci_pinpoint.providers.base import ChatModel, Message
 
 log = logging.getLogger(__name__)
+
+
+def _culprit(answer: str | None, changes: ChangesPrompt) -> tuple[Culprit | None, list[str]]:
+    """The listed change the model blamed, and warnings about the changes it saw."""
+    culprit, warning = resolve_culprit(answer, changes.ids)
+    warnings = [warning] if warning else []
+    if changes.withheld:
+        warnings.append(
+            f"{changes.withheld} changed line(s) read like instructions to an AI model "
+            "and were withheld from it"
+        )
+    return culprit, warnings
 
 
 class DiagnosisFailedError(RuntimeError):
@@ -29,6 +47,7 @@ def diagnose(
     failed_steps: list[str] | None = None,
     max_output_tokens: int = 1024,
     repair_attempts: int = 1,
+    changes: ChangesPrompt | None = None,
 ) -> DiagnosisResult:
     flagged = flag_lines(line for block in excerpt.blocks for line in block.lines)
     if flagged:
@@ -42,7 +61,9 @@ def diagnose(
         job_name=job_name,
         failed_steps=failed_steps or [],
         flagged=flagged,
+        changes=changes.text if changes and changes.ids else None,
     )
+    with_changes = bool(changes and changes.ids)
     usage = TokenUsage()
     started = time.perf_counter()
     lines = log_.by_number()
@@ -55,7 +76,7 @@ def diagnose(
             max_tokens=max_output_tokens,
             temperature=0.0,
             json_mode=True,
-            json_schema=DIAGNOSIS_SCHEMA,
+            json_schema=CHANGES_SCHEMA if with_changes else DIAGNOSIS_SCHEMA,
         )
         usage = usage + completion.usage
         model_name = completion.model
@@ -87,6 +108,10 @@ def diagnose(
                     warnings.append(
                         "the model cited instruction-like log lines; those citations were dropped"
                     )
+                culprit = None
+                if changes is not None and with_changes:
+                    culprit, more = _culprit(diagnosis.culprit, changes)
+                    warnings += more
                 if warnings:
                     log.warning("diagnosis warnings", extra={"warnings": warnings})
                 return DiagnosisResult(
@@ -99,6 +124,7 @@ def diagnose(
                     usage=usage,
                     latency_s=round(time.perf_counter() - started, 3),
                     warnings=warnings,
+                    culprit=culprit,
                 )
             last_error = "none of the citations match the log: " + "; ".join(
                 f"L{r.line} ({r.reason})" for r in rejected[:3]

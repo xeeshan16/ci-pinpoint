@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import BinaryIO, TextIO
 
 from ci_pinpoint import __version__
+from ci_pinpoint.changes import Changes, DiffError, git_diff, read_diff_file
 from ci_pinpoint.config import EMBEDDERS, PROVIDERS, ConfigError, load_settings
 from ci_pinpoint.evaluation import command as eval_command
 from ci_pinpoint.ingest import GitHubError, GitLabError, SourceError, load_sources
@@ -74,6 +75,19 @@ def _parser() -> argparse.ArgumentParser:
         "--concurrency",
         type=int,
         help="max failed jobs of a run to diagnose at once (default 4; local models serialise)",
+    )
+    diff = ex.add_mutually_exclusive_group()
+    diff.add_argument(
+        "--diff",
+        metavar="PATH",
+        help="unified diff of the change that was built ('-' for stdin), e.g. from "
+        "'git diff origin/main...HEAD': rank the changed files the log points at",
+    )
+    diff.add_argument(
+        "--diff-base",
+        metavar="REF",
+        help="like --diff, from 'git diff REF...HEAD' in the current directory "
+        "(e.g. origin/main for a pull request)",
     )
     ex.add_argument("--no-llm", action="store_true", help="only select and print the log lines")
     ex.add_argument("--no-cache", action="store_true", help="ignore and don't write the cache")
@@ -188,6 +202,7 @@ def run(
                 "concurrency": args.concurrency,
             },
         )
+        changes = _load_changes(args, stdin)
         runtime = build_runtime(settings, env, use_llm=not args.no_llm, use_cache=not args.no_cache)
         raws = load_sources(
             args.source,
@@ -196,7 +211,7 @@ def run(
             timeout_s=settings.timeout_s,
             stdin=stdin,
         )
-    except (ConfigError, SourceError, GitHubError, GitLabError) as exc:
+    except (ConfigError, SourceError, GitHubError, GitLabError, DiffError) as exc:
         if runtime is not None:
             runtime.close()
         print(f"ci-pinpoint: {exc}", file=err)
@@ -210,6 +225,7 @@ def run(
             ranker=runtime.ranker,
             cache=runtime.cache,
             env=env,
+            changes=changes,
         )
     finally:
         runtime.close()
@@ -226,6 +242,20 @@ def run(
         reason = brief.error or "no citation could be verified against the log"
         print(f"ci-pinpoint: {brief.job_name or brief.source}: {reason}", file=err)
     return EXIT_UNDIAGNOSED if undiagnosed else EXIT_OK
+
+
+def _load_changes(args: argparse.Namespace, stdin: BinaryIO | None) -> Changes | None:
+    """The diff from --diff or --diff-base, or None when neither was given."""
+    if args.diff_base:
+        return git_diff(args.diff_base)
+    if not args.diff:
+        return None
+    if args.diff != "-":
+        return read_diff_file(args.diff)
+    if args.source == "-":
+        raise DiffError("the log and the diff cannot both come from stdin")
+    stream = stdin if stdin is not None else sys.stdin.buffer
+    return read_diff_file("-", stream.read().decode("utf-8", errors="replace"))
 
 
 def _extra_outputs(args: argparse.Namespace, briefs: list[Brief], out: TextIO) -> None:

@@ -140,6 +140,11 @@ class Diagnosis(BaseModel):
     citations: list[Citation] = Field(min_length=1, max_length=8)
     suggested_fix: str = Field(min_length=1, max_length=2000)
     confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    culprit: str | None = Field(
+        default=None,
+        description="Only when changes were shown: the id (C1, C2, ...) of the change that "
+        "most likely broke the build, or 'none'.",
+    )
 
 
 class CitationStatus(StrEnum):
@@ -199,6 +204,57 @@ class Accounting(BaseModel):
     )
 
 
+class SuspectEvidence(BaseModel):
+    """A log line that points at a changed file, and how."""
+
+    line: int
+    text: str
+    reason: str
+
+
+class Suspect(BaseModel):
+    """A changed file the failed log points at, scored by how directly it does."""
+
+    path: str
+    status: str = Field(description="added, modified, renamed, deleted or binary")
+    score: float = Field(
+        description="Sum of weighted references: a log line naming a line inside a changed "
+        "hunk counts most, then the file, a class name, the file name alone, a test name."
+    )
+    added_lines: int = 0
+    removed_lines: int = 0
+    hunks: list[str] = Field(default_factory=list)
+    evidence: list[SuspectEvidence] = Field(default_factory=list)
+    log_lines: int = Field(default=0, description="How many log lines reference the file.")
+
+
+class ChangeReport(BaseModel):
+    """How the change that was built relates to the failure (from ``--diff``/``--diff-base``)."""
+
+    source: str
+    files_changed: int
+    added_lines: int = 0
+    removed_lines: int = 0
+    suspects: list[Suspect] = Field(default_factory=list)
+    also_referenced: list[str] = Field(
+        default_factory=list,
+        description="Further changed files the log points at, beyond the listed suspects.",
+    )
+    unreferenced: int = Field(default=0, description="Changed files the log never refers to.")
+    build_files: list[str] = Field(
+        default_factory=list,
+        description="Changed build, dependency or CI files. The log rarely names them even "
+        "when they are the cause, so they are listed separately.",
+    )
+
+
+class Culprit(BaseModel):
+    """The suspect the model named as the most likely cause, checked against the list."""
+
+    id: str
+    path: str
+
+
 class DiagnosisResult(BaseModel):
     diagnosis: Diagnosis
     citations: list[VerifiedCitation]
@@ -212,6 +268,11 @@ class DiagnosisResult(BaseModel):
         default_factory=list,
         description="Output checks that failed: signs the log steered the model, or a "
         "risky suggested fix. Read these before acting on the diagnosis.",
+    )
+    culprit: Culprit | None = Field(
+        default=None,
+        description="The changed file the model blamed, when changes were given and it named "
+        "one of the listed suspects. Answers outside the list are dropped.",
     )
 
     @computed_field  # type: ignore[prop-decorator]
@@ -281,4 +342,8 @@ class Brief(BaseModel):
     accounting: Accounting | None = Field(
         default=None,
         description="Model tokens and estimated cost for this brief, when a model ran.",
+    )
+    changes: ChangeReport | None = Field(
+        default=None,
+        description="Changed files the log points at, when a diff was given.",
     )

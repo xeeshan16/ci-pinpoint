@@ -1,0 +1,64 @@
+{
+  "name": "kafka-llm-enricher-diffs",
+  "description": "For each failed-run fixture in ../logs, the diff of the commit that CI built (git diff <commit>~1 <commit>) from the public repository xeeshan16/kafka-llm-enricher (MIT). 'culprits' are the files that commit changed and the next commit, which fixed the build, changed again; an empty list means the fix touched nothing this commit changed (the cause predates it). Used as worked examples while building the change linking, so they are not a held-out measurement.",
+  "license": "MIT (xeeshan16/kafka-llm-enricher)",
+  "cases": [
+    {
+      "log": "format-check-diff.log.gz",
+      "diff": "e543ba4.diff.gz",
+      "commit": "e543ba47df1e3b47cbfd3eb85bfb88f41c8bbe00",
+      "fixed_by": "d4e03471f04a23148eee78f2b208b368c6ec42e6",
+      "culprits": [
+        ".github/workflows/ci.yml",
+        "enricher-app/src/test/java/io/github/xeeshan16/enricher/eval/DisputeEvalIT.java",
+        "enricher-app/src/test/java/io/github/xeeshan16/enricher/eval/EvalMetricsTest.java"
+      ]
+    },
+    {
+      "log": "maven-spotless-violations.log.gz",
+      "diff": "e543ba4.diff.gz",
+      "commit": "e543ba47df1e3b47cbfd3eb85bfb88f41c8bbe00",
+      "fixed_by": "d4e03471f04a23148eee78f2b208b368c6ec42e6",
+      "culprits": [
+        ".github/workflows/ci.yml",
+        "enricher-app/src/test/java/io/github/xeeshan16/enricher/eval/DisputeEvalIT.java",
+        "enricher-app/src/test/java/io/github/xeeshan16/enricher/eval/EvalMetricsTest.java"
+      ]
+    },
+    {
+      "log": "kafka-broker-advertised-listeners.log.gz",
+      "diff": "8d89a2d.diff.gz",
+      "commit": "8d89a2da5546ac0f54d71e631b80f3677b81bd10",
+      "fixed_by": "9885eeb4ecd26dbd60e5d418d49a9ea4a3e1219d",
+      "culprits": [
+        "enricher-app/src/test/java/io/github/xeeshan16/enricher/app/DisputeTriagePipelineIT.java"
+      ]
+    },
+    {
+      "log": "postgres-connection-refused.log.gz",
+      "diff": "032d2a2.diff.gz",
+      "commit": "032d2a205b47236fa7eb8f38a2f4f533a04b910d",
+      "fixed_by": "6b6f3521951022dd1a6df89f3208e01f559ef307",
+      "culprits": [
+        "enricher-app/src/test/java/io/github/xeeshan16/enricher/chaos/ExactlyOnceChaosIT.java"
+      ]
+    },
+    {
+      "log": "smoke-test-missing-metrics.log.gz",
+      "diff": "af71256.diff.gz",
+      "commit": "af712569762b1c6779a7aa93621b56c99a21b8ce",
+      "fixed_by": "2577c48bca0bdc930a4d9834254c8db58bce6951",
+      "culprits": []
+    },
+    {
+      "log": "spring-config-unknown-pii-type.log.gz",
+      "diff": "15a605c.diff.gz",
+      "commit": "15a605c453c4fbdc5b383b292d455e0d0d856143",
+      "fixed_by": "b7e36c8b65700b559768f1fe1d9f00db6e87bb75",
+      "culprits": [
+        "enricher-spring-boot-starter/src/main/java/io/github/xeeshan16/enricher/spring/EnricherProperties.java",
+        "enricher-spring-boot-starter/src/main/java/io/github/xeeshan16/enricher/spring/PipelineRegistry.java"
+      ]
+    }
+  ]
+}

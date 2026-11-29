@@ -8,9 +8,11 @@ from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
 from ci_pinpoint.cache import BriefCache, brief_key
+from ci_pinpoint.changes import Changes, rank_suspects
+from ci_pinpoint.changes.prompt import render_changes
 from ci_pinpoint.config import Settings
 from ci_pinpoint.diagnose import DiagnosisFailedError, diagnose
-from ci_pinpoint.diagnose.prompt import PROMPT_VERSION
+from ci_pinpoint.diagnose.prompt import CHANGES_PROMPT_VERSION, PROMPT_VERSION
 from ci_pinpoint.heuristics import build_excerpt
 from ci_pinpoint.injection import flag_lines
 from ci_pinpoint.models import (
@@ -62,10 +64,22 @@ def _blocks_out(excerpt: Excerpt) -> list[ExcerptBlockOut]:
     ]
 
 
-def _cache_key(raw: RawLog, settings: Settings, chat: ChatModel, ranker: NamedRanker | None) -> str:
+def _cache_key(
+    raw: RawLog,
+    settings: Settings,
+    chat: ChatModel,
+    ranker: NamedRanker | None,
+    changes: Changes | None,
+) -> str:
+    parts: dict[str, object] = {}
+    if changes is not None:
+        # Same log, different diff: a different question. Kept out of the key
+        # without a diff so existing cache entries stay valid.
+        parts = {"diff": changes.digest, "changes_prompt": CHANGES_PROMPT_VERSION}
     return brief_key(
         raw.text,
         {
+            **parts,
             "budget": settings.budget_tokens,
             "provider": chat.provider,
             "model": chat.model,
@@ -104,15 +118,18 @@ def explain(
     ranker: NamedRanker | None = None,
     cache: BriefCache | None = None,
     env: Mapping[str, str] | None = None,
+    changes: Changes | None = None,
 ) -> Brief:
     """Normalise, select an excerpt and (if a model is given) diagnose one log.
 
-    With a cache, a verified diagnosis of the same log under the same settings
-    is returned without calling any model.
+    With ``changes`` (the diff that was built), the changed files the log points
+    at are ranked, and the model sees the top ones and may blame one. With a
+    cache, a verified diagnosis of the same log under the same settings is
+    returned without calling any model.
     """
     env = os.environ if env is None else env
     telemetry = get_telemetry()
-    key = _cache_key(raw, settings, chat, ranker) if cache and chat else None
+    key = _cache_key(raw, settings, chat, ranker, changes) if cache and chat else None
     if cache and key:
         hit = cache.get(key)
         if hit is not None:
@@ -136,6 +153,10 @@ def explain(
         excerpt = build_excerpt(normalized, settings.budget_tokens, ranker)
         rerank_usage = ranker_usage(ranker) - rerank_before
     stats = _stats(normalized, excerpt)
+    report = None
+    if changes is not None:
+        with telemetry.stage("link", source=raw.source, files=len(changes.files)):
+            report = rank_suspects(changes, normalized, excerpt)
     brief = Brief(
         source=raw.source,
         job_name=raw.job_name,
@@ -150,6 +171,7 @@ def explain(
             flag_lines(line for block in excerpt.blocks for line in block.lines)
         ),
         accounting=_accounting(chat, rerank_usage, env),
+        changes=report,
     )
     log.info(
         "excerpt selected",
@@ -176,6 +198,7 @@ def explain(
                 failed_steps=brief.failed_steps,
                 max_output_tokens=settings.max_output_tokens,
                 repair_attempts=settings.repair_attempts,
+                changes=render_changes(report, changes) if report and changes else None,
             )
         except (ProviderError, DiagnosisFailedError) as exc:
             brief = brief.model_copy(update={"error": str(exc)})
@@ -197,6 +220,7 @@ def explain_all(
     ranker: NamedRanker | None = None,
     cache: BriefCache | None = None,
     env: Mapping[str, str] | None = None,
+    changes: Changes | None = None,
 ) -> list[Brief]:
     """Diagnose several jobs, concurrently when ``settings.concurrency`` allows.
 
@@ -207,11 +231,16 @@ def explain_all(
     """
     workers = min(settings.concurrency, len(raws))
     if workers <= 1:
-        return [explain(raw, settings, chat, ranker=ranker, cache=cache, env=env) for raw in raws]
+        return [
+            explain(raw, settings, chat, ranker=ranker, cache=cache, env=env, changes=changes)
+            for raw in raws
+        ]
     results: list[Brief | None] = [None] * len(raws)
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ci-pinpoint") as pool:
         futures = {
-            pool.submit(explain, raw, settings, chat, ranker=ranker, cache=cache, env=env): i
+            pool.submit(
+                explain, raw, settings, chat, ranker=ranker, cache=cache, env=env, changes=changes
+            ): i
             for i, raw in enumerate(raws)
         }
         for future, index in futures.items():

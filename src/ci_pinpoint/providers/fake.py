@@ -22,6 +22,7 @@ from ci_pinpoint.taxonomy import heuristic_category
 from ci_pinpoint.tokens import estimate_tokens
 
 EXCERPT_LINE = re.compile(r"^L(\d+): (.*)$", re.MULTILINE)
+CHANGE_ID = re.compile(r"^(C\d+): ", re.MULTILINE)
 CANDIDATE_HEADER = re.compile(r"^\[(\d+)\] lines ")
 
 
@@ -99,6 +100,10 @@ class FakeChat:
             "suggested_fix": "[fake provider] Read the cited lines.",
             "confidence": 0.1,
         }
+        if isinstance(properties, Mapping) and "culprit" in properties:
+            # Changes were shown: blame the top-ranked one, the heuristic's own answer.
+            first = CHANGE_ID.search(prompt)
+            body["culprit"] = first.group(1) if first else "none"
         text = json.dumps(body)
         return Completion(
             text=text,

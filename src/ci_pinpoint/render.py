@@ -6,7 +6,7 @@ import json
 from collections.abc import Sequence
 
 from ci_pinpoint.heuristics import score_text
-from ci_pinpoint.models import Accounting, Brief, CitationStatus
+from ci_pinpoint.models import Accounting, Brief, ChangeReport, CitationStatus
 
 FORMATS = ("text", "markdown", "json")
 MAX_LINE_CHARS = 240
@@ -66,6 +66,71 @@ def _notes(brief: Brief, shape: str) -> list[str]:
     return [shape.format(note) for note in notes if note]
 
 
+def _culprit_path(brief: Brief) -> str | None:
+    d = brief.diagnosis
+    return d.culprit.path if d is not None and d.culprit is not None else None
+
+
+def _changes_header(report: ChangeReport) -> str:
+    return (
+        f"{report.source}: {report.files_changed} file(s), "
+        f"+{report.added_lines} -{report.removed_lines}"
+    )
+
+
+def _changes_footer(report: ChangeReport) -> list[str]:
+    out: list[str] = []
+    if report.files_changed == 0:
+        out.append("the diff is empty: nothing changed between the base and HEAD")
+    elif not report.suspects:
+        out.append(
+            f"none of the {report.files_changed} changed file(s) is referenced near the "
+            "failure: the cause may be outside this change (a flaky test, the runner or a "
+            "service, an earlier commit)"
+        )
+    else:
+        if report.also_referenced:
+            more = ", ".join(report.also_referenced[:5])
+            out.append(f"{len(report.also_referenced)} more referenced file(s): {more}")
+        if report.unreferenced:
+            out.append(f"{report.unreferenced} changed file(s) are not referenced by the log")
+    if report.build_files:
+        out.append("build, dependency or CI files changed: " + ", ".join(report.build_files[:8]))
+    return out
+
+
+def changes_text(brief: Brief) -> list[str]:
+    """The suspects section for the terminal (empty without a diff)."""
+    report = brief.changes
+    if report is None:
+        return []
+    blamed = _culprit_path(brief)
+    out = ["", f"  Changes the log points at ({_changes_header(report)})"]
+    for s in report.suspects:
+        mark = "  <- the model's pick" if s.path == blamed else ""
+        out.append(
+            f"    {s.score:5.1f}  {s.path}  {s.status} +{s.added_lines} -{s.removed_lines}{mark}"
+        )
+        out += [f"           L{e.line} {_clip(e.reason, 160)}" for e in s.evidence[:2]]
+    out += [f"    {line}" for line in _changes_footer(report)]
+    return out
+
+
+def changes_markdown(brief: Brief) -> list[str]:
+    report = brief.changes
+    if report is None:
+        return []
+    blamed = _culprit_path(brief)
+    out = ["", f"**Changes the log points at** ({_changes_header(report)}):", ""]
+    for s in report.suspects:
+        mark = " ← **the model's pick**" if s.path == blamed else ""
+        stats = f"{s.status}, +{s.added_lines} -{s.removed_lines}, score {s.score:.1f}"
+        out.append(f"- `{s.path}` ({stats}){mark}")
+        out += [f"  - `L{e.line}` {_clip(e.reason, 160)}" for e in s.evidence[:2]]
+    out += [f"- _{line}_" for line in _changes_footer(report)]
+    return out
+
+
 def _format_cost(cost: float | None) -> str:
     if cost is None:
         return "cost n/a"
@@ -115,6 +180,7 @@ def render_text(brief: Brief, *, show_excerpt: bool = False) -> str:
             f"  confidence  {_confidence(diag.confidence)}",
             f"  model       {d.provider}/{d.model}"
             + ("  (FAKE PROVIDER: not a real diagnosis)" if d.provider == "fake" else ""),
+            *([f"  culprit     {d.culprit.path}"] if d.culprit else []),
             "",
             "  Root cause",
             *[f"    {line}" for line in diag.root_cause.splitlines()],
@@ -141,6 +207,7 @@ def render_text(brief: Brief, *, show_excerpt: bool = False) -> str:
         show_excerpt = True
     else:
         show_excerpt = True
+    out += changes_text(brief)
     out += ["", f"  excerpt: {_reduction(brief)}"]
     cost_line = _accounting_line(brief.accounting)
     if cost_line:
@@ -169,6 +236,7 @@ def render_markdown(brief: Brief, *, show_excerpt: bool = True, category_hint: b
             f"`{diag.category.value}`{' (category hint)' if category_hint else ''} · "
             f"confidence {_confidence(diag.confidence)} · "
             f"`{d.provider}/{d.model}`{fake}",
+            *(["", f"**Likely culprit:** `{d.culprit.path}`"] if d.culprit else []),
             "",
             "**Root cause.** " + diag.root_cause,
             "",
@@ -184,6 +252,7 @@ def render_markdown(brief: Brief, *, show_excerpt: bool = True, category_hint: b
             out += ["", *[f"> ⚠ {w}" for w in d.warnings]]
     elif brief.error:
         out += ["", f"> diagnosis failed: {brief.error}"]
+    out += changes_markdown(brief)
     out += ["", f"_Excerpt: {_reduction(brief)}._"]
     cost_line = _accounting_line(brief.accounting)
     if cost_line:
@@ -220,6 +289,8 @@ def github_annotation(brief: Brief) -> str:
         diag = d.diagnosis
         cited = ", ".join(f"L{c.line}" for c in d.citations)
         message = f"{diag.summary}\nEvidence: {cited}\nFix: {diag.suggested_fix}"
+        if d.culprit is not None:
+            message += f"\nLikely culprit: {d.culprit.path}"
         if d.provider == "fake":
             message = "[fake provider, not a real diagnosis] " + message
     elif brief.excerpt:
@@ -228,6 +299,8 @@ def github_annotation(brief: Brief) -> str:
         best = max(brief.excerpt, key=lambda block: block.score)
         no, text = max(best.lines, key=lambda line: (score_text(line[1])[0], -line[0]))
         message = f"No diagnosis. Strongest error line in the excerpt: L{no}: {_clip(text, 300)}"
+        if brief.changes is not None and brief.changes.suspects:
+            message += f"\nChanged file the log points at most: {brief.changes.suspects[0].path}"
     else:
         message = "No failure lines found in the log."
     return (
