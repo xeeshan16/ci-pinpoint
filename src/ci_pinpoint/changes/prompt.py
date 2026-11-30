@@ -153,11 +153,19 @@ def resolve_culprit(answer: str | None, ids: dict[str, str]) -> tuple[Culprit | 
         return None, None
     found = {f"C{int(m.group(1))}" for m in _ID.finditer(answer)}
     if len(found) == 1:
-        cid = found.pop()
+        cid = next(iter(found))
         if cid in ids:
             return Culprit(id=cid, path=ids[cid]), None
     for cid, path in ids.items():  # some models answer with the path itself
         if answer.strip().strip("`'\"") in (path, PurePosixPath(path).name):
             return Culprit(id=cid, path=path), None
+    if not found:
+        # ...or with a sentence about it ("The changes in src/app/x.py ..."). Only a
+        # full listed path counts, and only when it is the one listed path named.
+        named = [path for path in ids.values() if path in answer]
+        named = [p for p in named if not any(p != q and p in q for q in named)]
+        if len(named) == 1:
+            cid = next(c for c, path in ids.items() if path == named[0])
+            return Culprit(id=cid, path=named[0]), None
     shown = clip_line(answer.strip(), 60)
     return None, f"the model blamed a change that was not listed ({shown!r}); ignored"

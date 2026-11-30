@@ -379,12 +379,25 @@ def test_prompt_respects_its_budget_but_always_shows_one_entry() -> None:
         ("C7", None, True),
         ("C1 or C2", None, True),
         ("src/other.py", None, True),
+        ("The changes in src/a.py broke the parser.", "src/a.py", False),
+        ("Either src/a.py or pyproject.toml", None, True),
+        ("The change in a.py", None, True),  # a bare name in prose is not enough
+        ("C2, not src/a.py", "pyproject.toml", False),  # an id wins over a path
+        ("C9 in src/a.py", None, True),  # an unlisted id is not rescued by a path
     ],
 )
 def test_resolve_culprit(answer: str | None, path: str | None, warned: bool) -> None:
     culprit, warning = resolve_culprit(answer, {"C1": "src/a.py", "C2": "pyproject.toml"})
     assert (culprit.path if culprit else None) == path
     assert (warning is not None) == warned
+
+
+def test_resolve_culprit_prefers_the_longest_listed_path_in_prose() -> None:
+    ids = {"C1": "app/calc.py", "C2": "lib/app/calc.py"}
+    culprit, warning = resolve_culprit("The edit to lib/app/calc.py", ids)
+    assert culprit is not None
+    assert culprit.id == "C2"
+    assert warning is None
 
 
 def test_absolute_paths_reach_top_level_files_but_not_installed_packages() -> None:
