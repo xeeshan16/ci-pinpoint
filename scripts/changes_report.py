@@ -126,13 +126,17 @@ def main() -> int:
     ]
     for r in rows:
         fixed = ", ".join(name(p) for p in r["culprits"]) or "none of them"
-        pick = (
+        pick: str = (
             "-"
             if chat is None
             else f"{name(r['model_culprit'])} {mark(r['model_right'])}"
             if r["model_culprit"] != "(no diagnosis)"
             else "no diagnosis ✗"
         )
+        if any("cut off" in w for w in r["model_warnings"]):
+            pick += " (reply cut off, finished part kept)"
+        if any("not listed" in w for w in r["model_warnings"]):
+            pick += " (named an unlisted change)"
         lines.append(
             f"| {r['case']} | {r['files_changed']} | {fixed} "
             f"| {name(r['linking_top'])} {mark(r['linking_right'])} "

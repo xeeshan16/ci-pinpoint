@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Mapping
 
 from ci_pinpoint.changes.prompt import ChangesPrompt, resolve_culprit
 from ci_pinpoint.diagnose.citations import UNTRUSTED_REASON, verify_citations
-from ci_pinpoint.diagnose.parse import DiagnosisParseError, parse_diagnosis
+from ci_pinpoint.diagnose.parse import DiagnosisParseError, parse_diagnosis, salvage_diagnosis
 from ci_pinpoint.diagnose.prompt import (
     CHANGES_SCHEMA,
     DIAGNOSIS_SCHEMA,
@@ -15,7 +16,17 @@ from ci_pinpoint.diagnose.prompt import (
     repair_message,
 )
 from ci_pinpoint.injection import INJECTED_CONFIDENCE_CAP, check_output, flag_lines
-from ci_pinpoint.models import Culprit, DiagnosisResult, Excerpt, NormalizedLog, TokenUsage
+from ci_pinpoint.models import (
+    Culprit,
+    Diagnosis,
+    DiagnosisResult,
+    Excerpt,
+    LogLine,
+    NormalizedLog,
+    RejectedCitation,
+    TokenUsage,
+    VerifiedCitation,
+)
 from ci_pinpoint.providers.base import ChatModel, Message
 
 log = logging.getLogger(__name__)
@@ -31,6 +42,56 @@ def _culprit(answer: str | None, changes: ChangesPrompt) -> tuple[Culprit | None
             "and were withheld from it"
         )
     return culprit, warnings
+
+
+def _result(
+    diagnosis: Diagnosis,
+    verified: list[VerifiedCitation],
+    rejected: list[RejectedCitation],
+    *,
+    lines: Mapping[int, LogLine],
+    shown: set[int],
+    flagged: set[int],
+    changes: ChangesPrompt | None,
+    cut_off: bool,
+    model: str,
+    provider: str,
+    attempts: int,
+    usage: TokenUsage,
+    latency_s: float,
+) -> DiagnosisResult:
+    """The checked answer: injection guard, warnings and the culprit."""
+    if rejected:
+        log.info("citations rejected", extra={"rejected": len(rejected), "verified": len(verified)})
+    check = check_output(diagnosis, lines, flagged, shown)
+    if check.injection_suspected and (diagnosis.confidence or 0) > INJECTED_CONFIDENCE_CAP:
+        diagnosis = diagnosis.model_copy(update={"confidence": INJECTED_CONFIDENCE_CAP})
+    warnings = list(check.warnings)
+    if cut_off:
+        warnings.append(
+            "the model's reply was cut off before it ended; its complete part was kept "
+            f"({len(diagnosis.citations)} citation(s) finished)"
+        )
+    if any(r.reason == UNTRUSTED_REASON for r in rejected):
+        warnings.append("the model cited instruction-like log lines; those citations were dropped")
+    culprit = None
+    if changes is not None:
+        culprit, more = _culprit(diagnosis.culprit, changes)
+        warnings += more
+    if warnings:
+        log.warning("diagnosis warnings", extra={"warnings": warnings})
+    return DiagnosisResult(
+        diagnosis=diagnosis,
+        citations=verified,
+        rejected_citations=rejected,
+        model=model,
+        provider=provider,
+        attempts=attempts,
+        usage=usage,
+        latency_s=latency_s,
+        warnings=warnings,
+        culprit=culprit,
+    )
 
 
 class DiagnosisFailedError(RuntimeError):
@@ -80,6 +141,8 @@ def diagnose(
         )
         usage = usage + completion.usage
         model_name = completion.model
+        cut_off = False
+        diagnosis: Diagnosis | None
         try:
             diagnosis = parse_diagnosis(completion.text)
         except DiagnosisParseError as exc:
@@ -88,47 +151,41 @@ def diagnose(
                 last_error += f" (stopped at the {max_output_tokens}-token output limit)"
             log.warning(
                 "model reply did not parse",
-                extra={"attempt": attempt, "error": last_error, "reply": completion.text[:600]},
+                extra={
+                    "attempt": attempt,
+                    "error": last_error,
+                    "reply": completion.text[:600],
+                    # Where a reply was cut off shows what ran away (a repeated
+                    # citation, a pasted diff), which the head alone does not.
+                    "reply_tail": completion.text[-300:] if len(completion.text) > 600 else "",
+                },
             )
-        else:
+            diagnosis = salvage_diagnosis(completion.text)
+            cut_off = diagnosis is not None
+        if diagnosis is not None:
             verified, rejected = verify_citations(diagnosis.citations, lines, shown, flagged)
-            if verified or attempt > repair_attempts:
-                if rejected:
-                    log.info(
-                        "citations rejected",
-                        extra={"rejected": len(rejected), "verified": len(verified)},
-                    )
-                check = check_output(diagnosis, lines, flagged, shown)
-                if check.injection_suspected and (diagnosis.confidence or 0) > (
-                    INJECTED_CONFIDENCE_CAP
-                ):
-                    diagnosis = diagnosis.model_copy(update={"confidence": INJECTED_CONFIDENCE_CAP})
-                warnings = list(check.warnings)
-                if any(r.reason == UNTRUSTED_REASON for r in rejected):
-                    warnings.append(
-                        "the model cited instruction-like log lines; those citations were dropped"
-                    )
-                culprit = None
-                if changes is not None and with_changes:
-                    culprit, more = _culprit(diagnosis.culprit, changes)
-                    warnings += more
-                if warnings:
-                    log.warning("diagnosis warnings", extra={"warnings": warnings})
-                return DiagnosisResult(
-                    diagnosis=diagnosis,
-                    citations=verified,
-                    rejected_citations=rejected,
+            # A cut-off reply is kept only with evidence that checks out; otherwise
+            # the model gets the usual repair request.
+            if verified or (attempt > repair_attempts and not cut_off):
+                return _result(
+                    diagnosis,
+                    verified,
+                    rejected,
+                    lines=lines,
+                    shown=shown,
+                    flagged=flagged,
+                    changes=changes if with_changes else None,
+                    cut_off=cut_off,
                     model=model_name,
                     provider=chat.provider,
                     attempts=attempt,
                     usage=usage,
                     latency_s=round(time.perf_counter() - started, 3),
-                    warnings=warnings,
-                    culprit=culprit,
                 )
-            last_error = "none of the citations match the log: " + "; ".join(
-                f"L{r.line} ({r.reason})" for r in rejected[:3]
-            )
+            if not cut_off:
+                last_error = "none of the citations match the log: " + "; ".join(
+                    f"L{r.line} ({r.reason})" for r in rejected[:3]
+                )
         log.warning(
             "diagnosis unusable, asking for a repair",
             extra={"attempt": attempt, "error": last_error},

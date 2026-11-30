@@ -120,9 +120,15 @@ class FakeChat:
 class ScriptedChat:
     """Returns pre-written responses in order; records every request. For tests."""
 
-    def __init__(self, responses: Iterable[str], model: str = "scripted") -> None:
+    def __init__(
+        self,
+        responses: Iterable[str],
+        model: str = "scripted",
+        finish_reason: str | None = None,
+    ) -> None:
         self._responses = deque(responses)
         self._model = model
+        self._finish_reason = finish_reason
         self.requests: list[list[Message]] = []
         self.schemas: list[Mapping[str, Any] | None] = []
 
@@ -148,7 +154,13 @@ class ScriptedChat:
         if not self._responses:
             raise AssertionError("ScriptedChat ran out of responses")
         text = self._responses.popleft()
-        return Completion(text, self._model, TokenUsage(input_tokens=10, output_tokens=5), 0.0)
+        return Completion(
+            text,
+            self._model,
+            TokenUsage(input_tokens=10, output_tokens=5),
+            0.0,
+            finish_reason=self._finish_reason,
+        )
 
 
 class FakeEmbedder:

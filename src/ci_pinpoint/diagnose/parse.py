@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+from collections.abc import Iterator
 from typing import Any
 
 from pydantic import ValidationError
@@ -159,6 +160,86 @@ def _normalise(data: dict[str, Any]) -> dict[str, Any]:
     if isinstance(out.get("summary"), str) and len(out["summary"]) > 300:
         out["summary"] = out["summary"][:297] + "..."
     return out
+
+
+def _structure(text: str, start: int) -> Iterator[tuple[int, str]]:
+    """Positions of brackets and commas outside JSON strings, from ``start``."""
+    in_string = False
+    escaped = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+        elif ch == '"':
+            in_string = True
+        elif ch in "{}[],":
+            yield i, ch
+
+
+def _complete_prefix(text: str) -> str | None:
+    """Close a cut-off top-level object after its last complete element.
+
+    Walks the reply from its first ``{`` and remembers each point where a whole
+    field of the top-level object, or a whole item of a list, has just ended. The
+    reply is cut back to the last such point and the open lists and objects are
+    closed. Nothing is invented: a field or list item that was still being written
+    is dropped, never completed. None when the object did close, or when no
+    element of it is complete.
+    """
+    start = text.find("{")
+    if start == -1:
+        return None
+    stack: list[str] = []
+    cut: tuple[int, str] | None = None
+    for i, ch in _structure(text, start):
+        if ch in "{[":
+            stack.append(ch)
+            continue
+        end = i  # a comma: the element before it is complete
+        if ch in "}]":
+            if len(stack) <= 1:
+                return None  # the object closed (or the text is not JSON)
+            stack.pop()
+            end = i + 1
+        # A field of the top-level object, or an item of a list, ends here.
+        if len(stack) == 1 or stack[-1] == "[":
+            cut = (end, "".join("}" if c == "{" else "]" for c in reversed(stack)))
+    if cut is None:
+        return None
+    return text[start : cut[0]] + cut[1]
+
+
+def salvage_diagnosis(text: str) -> Diagnosis | None:
+    """The complete part of a reply that was cut off, if it is a valid diagnosis.
+
+    Small local models sometimes run into the output-token limit, typically while
+    listing citations. When every required field was written before the cut (the
+    schema with changes puts citations last for this reason), the fields and the
+    citations that were finished are kept. Citations are verified against the log
+    afterwards like any others.
+    """
+    candidates: list[str] = [m.group(1) for m in FENCE.finditer(text)]
+    candidates.append(text)
+    for candidate in candidates:
+        blob = _complete_prefix(candidate)
+        if blob is None:
+            continue
+        try:
+            data = json.loads(blob, strict=False)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        try:
+            return Diagnosis.model_validate(_normalise(data))
+        except ValidationError:
+            continue
+    return None
 
 
 def parse_diagnosis(text: str) -> Diagnosis:

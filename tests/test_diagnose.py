@@ -9,6 +9,7 @@ from ci_pinpoint.diagnose import (
     DiagnosisParseError,
     diagnose,
     parse_diagnosis,
+    salvage_diagnosis,
     text_matches,
     verify_citations,
 )
@@ -188,6 +189,82 @@ def test_diagnose_keeps_unverified_result_after_repairs_are_used_up() -> None:
     result = _run(ScriptedChat([bad, bad]))
     assert not result.verified
     assert result.rejected_citations
+
+
+def _cut_reply(**overrides: object) -> str:
+    """A reply with citations last, cut off while the second citation was written."""
+    body = json.loads(_reply(**overrides))
+    citations = body.pop("citations")
+    head = json.dumps(body)[:-1]
+    first = json.dumps(citations[0])
+    return f'{head}, "citations": [{first}, {{"line": 6, "text": "[ERROR] Tests run: 3, Fai'
+
+
+def test_salvage_keeps_the_fields_and_citations_that_were_finished() -> None:
+    cut = _cut_reply()
+    with pytest.raises(DiagnosisParseError, match="incomplete"):
+        parse_diagnosis(cut)
+    salvaged = salvage_diagnosis(cut)
+    assert salvaged is not None
+    assert salvaged.category is FailureCategory.INFRASTRUCTURE
+    assert salvaged.suggested_fix == "Start the database service before the tests."
+    assert [c.line for c in salvaged.citations] == [5]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _reply(),  # complete: nothing to salvage
+        '{"summary": "Postgres was not reach',  # nothing complete
+        # citations before the category (the schema without changes): the cut leaves
+        # required fields unwritten, and nothing is made up for them
+        '{"summary": "x", "root_cause": "y", "citations": [{"line": 5, "text": "Caused by: '
+        'java.net.ConnectException: Connection refused"}], "category": "infrast',
+        '{"summary": "x", "root_cause": "y", "category": "test", "suggested_fix": "z", '
+        '"confidence": 0.5, "citations": [{"line": 5, "te',  # no citation finished
+        "no json at all",
+    ],
+)
+def test_salvage_never_completes_what_was_not_written(text: str) -> None:
+    assert salvage_diagnosis(text) is None
+
+
+def test_salvage_ignores_brackets_and_commas_inside_strings() -> None:
+    cut = (
+        '{"summary": "a, b} c", "root_cause": "uses ] and [ and {", "category": "test", '
+        '"suggested_fix": "run \\"fix, now\\"", "confidence": 0.4, "citations": '
+        '[{"line": 5, "text": "x, y]"}, {"line": 6, "text": "unfinished, {'
+    )
+    salvaged = salvage_diagnosis(cut)
+    assert salvaged is not None
+    assert salvaged.summary == "a, b} c"
+    assert salvaged.suggested_fix == 'run "fix, now"'
+    assert [(c.line, c.text) for c in salvaged.citations] == [(5, "x, y]")]
+
+
+def test_diagnose_keeps_the_complete_part_of_a_cut_off_reply() -> None:
+    chat = ScriptedChat([_cut_reply()], finish_reason="length")
+    result = _run(chat)
+    assert result.attempts == 1  # no second call: the finished part is enough
+    assert [c.line for c in result.citations] == [5]
+    assert any("cut off" in w and "1 citation(s)" in w for w in result.warnings)
+
+
+def test_diagnose_repairs_a_cut_off_reply_whose_citations_do_not_verify() -> None:
+    bad = _cut_reply(citations=[{"line": 5, "text": "OutOfMemoryError: Java heap space"}])
+    chat = ScriptedChat([bad, _reply()], finish_reason="length")
+    result = _run(chat)
+    assert result.attempts == 2
+    assert result.warnings == []
+    repair = chat.requests[1][-1].content
+    assert "incomplete" in repair
+    assert "1024-token output limit" in repair
+
+
+def test_diagnose_does_not_keep_an_unverified_cut_off_reply() -> None:
+    bad = _cut_reply(citations=[{"line": 5, "text": "OutOfMemoryError: Java heap space"}])
+    with pytest.raises(DiagnosisFailedError, match="incomplete"):
+        _run(ScriptedChat([bad, bad]))
 
 
 def test_diagnose_gives_up_on_garbage() -> None:

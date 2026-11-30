@@ -19,7 +19,7 @@ from ci_pinpoint.tokens import clip_line
 
 PROMPT_VERSION = "diagnose-v4"
 # The prompt when the diff of the built change is shown too (``--diff``/``--diff-base``).
-CHANGES_PROMPT_VERSION = "diagnose-v4+changes-v1"
+CHANGES_PROMPT_VERSION = "diagnose-v4+changes-v2"
 
 # Sent as a structured-output schema to providers that support constrained
 # decoding (OpenAI, Azure, Ollama, vLLM). Kept to the subset of JSON Schema
@@ -49,31 +49,28 @@ DIAGNOSIS_SCHEMA: dict[str, object] = {
     "required": ["summary", "root_cause", "citations", "category", "suggested_fix", "confidence"],
 }
 
-# With changes shown, the model also names the change it blames, after its evidence.
+# With changes shown, the model also names the change it blames. It states the
+# cause first, then the culprit and the category, and lists citations last: the
+# changes add up to ~1,000 tokens of context and a 3B model ran into the output
+# limit while listing citations on 2 of 6 real failures (maintenance 2026-11-30).
+# With citations last, a reply cut off there still has every other field, and
+# :func:`~ci_pinpoint.diagnose.parse.salvage_diagnosis` keeps the citations it
+# finished. The schema without changes keeps its measured order.
+_CHANGES_ORDER = (
+    "summary",
+    "root_cause",
+    "culprit",
+    "category",
+    "suggested_fix",
+    "confidence",
+    "citations",
+)
+_DIAGNOSIS_PROPERTIES: dict[str, object] = DIAGNOSIS_SCHEMA["properties"]  # type: ignore[assignment]
+_CHANGES_PROPERTIES: dict[str, object] = {**_DIAGNOSIS_PROPERTIES, "culprit": {"type": "string"}}
 CHANGES_SCHEMA: dict[str, object] = {
     **DIAGNOSIS_SCHEMA,
-    "properties": {
-        **{
-            k: v
-            for k, v in DIAGNOSIS_SCHEMA["properties"].items()  # type: ignore[attr-defined]
-            if k in ("summary", "root_cause", "citations")
-        },
-        "culprit": {"type": "string"},
-        **{
-            k: v
-            for k, v in DIAGNOSIS_SCHEMA["properties"].items()  # type: ignore[attr-defined]
-            if k in ("category", "suggested_fix", "confidence")
-        },
-    },
-    "required": [
-        "summary",
-        "root_cause",
-        "citations",
-        "culprit",
-        "category",
-        "suggested_fix",
-        "confidence",
-    ],
+    "properties": {key: _CHANGES_PROPERTIES[key] for key in _CHANGES_ORDER},
+    "required": list(_CHANGES_ORDER),
 }
 
 CITATION_CHARS = 120
@@ -125,9 +122,12 @@ Rules for citations:
 """
 _SCHEMA_TEXT = json.dumps(_SCHEMA_HINT, indent=2)
 _CHANGES_HINT = {
-    **{k: v for k, v in _SCHEMA_HINT.items() if k in ("summary", "root_cause", "citations")},
-    "culprit": "the id (C1, C2, ...) of the listed change that caused the failure, or none",
-    **{k: v for k, v in _SCHEMA_HINT.items() if k in ("category", "suggested_fix", "confidence")},
+    key: (
+        "the id (C1, C2, ...) of the listed change that caused the failure, or none"
+        if key == "culprit"
+        else _SCHEMA_HINT[key]
+    )
+    for key in _CHANGES_ORDER
 }
 _CHANGES_SCHEMA_TEXT = json.dumps(_CHANGES_HINT, indent=2)
 

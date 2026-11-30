@@ -87,6 +87,28 @@ def test_a_culprit_outside_the_list_is_dropped_with_a_warning() -> None:
     assert any("not listed" in w for w in brief.diagnosis.warnings)
 
 
+def test_with_changes_citations_come_last_so_a_cut_off_reply_keeps_the_culprit() -> None:
+    raw = _raw()
+    assert list(CHANGES_SCHEMA["properties"])[-1] == "citations"  # type: ignore[call-overload]
+    assert list(CHANGES_SCHEMA["properties"])[:3] == [  # type: ignore[call-overload]
+        "summary",
+        "root_cause",
+        "culprit",
+    ]
+    body = json.loads(_reply(raw, "C1"))
+    citations = body.pop("citations")
+    head = json.dumps(body)[:-1]
+    cut = f'{head}, "citations": [{json.dumps(citations[0])}, {{"line": 1, "text": "Caused by'
+    chat = ScriptedChat([cut], finish_reason="length")
+    brief = explain(raw, load_settings(env={}), chat, changes=read_diff_file("-", _diff_text()))
+    assert brief.diagnosis is not None
+    assert brief.diagnosis.attempts == 1
+    assert brief.diagnosis.culprit is not None
+    assert brief.diagnosis.culprit.path == REGISTRY
+    assert [c.text for c in brief.diagnosis.citations] == [CAUSE]
+    assert any("cut off" in w for w in brief.diagnosis.warnings)
+
+
 def test_without_a_diff_the_prompt_and_schema_are_unchanged() -> None:
     raw = _raw()
     chat = ScriptedChat([_reply(raw, None)])
