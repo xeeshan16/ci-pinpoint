@@ -606,3 +606,44 @@ real-model workflow; with only six cases it is a smoke test, not an accuracy num
   on the spring-config failure with `--diff -`; `scripts/action-explain.sh` run by hand in a
   scratch repository with a present, an empty and a missing `diff-base`.
 - The action's `diff-base` paths and the wheel check run in CI.
+
+## Maintenance — 2026-11-30: answers lost to the output limit
+
+Picked because the previous entry left the model's culprit pick unmeasured, and the
+measurement showed a bug.
+
+**Measured first** ([real-model run 46266337871](https://github.com/xeeshan16/ci-pinpoint/actions/runs/46266337871),
+`qwen2.5:3b` on Ollama, CPU runner, prompt `changes-v1`, read from the job log): the
+model's pick was right in 2 of 6 (the deterministic top suspect 6 of 6, grep 3 of 6). Of
+the four misses:
+- two (postgres-connection-refused, spring-config-unknown-pii-type) gave no diagnosis at
+  all: the reply hit the 1,024-token output limit while listing citations, and the repair
+  request hit it again. `culprit` came after the citations, so it was never written;
+- one (maven-spotless-violations) answered with a sentence naming a path instead of an id,
+  and was dropped as an unlisted change;
+- one (kafka-broker-advertised-listeners) picked `EnricherAutoConfiguration.java`, a wrong
+  file.
+The same run's other steps had nothing new: root cause in the excerpt 6/6 and cited 5/6
+without a diff; injection 0 of 18 silent.
+
+**Built**
+- `salvage_diagnosis`: a reply whose JSON object never closes is cut back to its last
+  complete field or list item and closed; nothing being written is completed. The engine
+  keeps it only when it validates and a citation verifies, with a warning in the brief;
+  otherwise it asks for a repair as before. The parse warning now also logs the end of a
+  cut-off reply, so the next run shows what ran away.
+- With a diff, citations come last in the schema and the prompt (`changes-v2`); the
+  no-diff schema keeps its measured order. ADR 0007 has an amendment explaining why.
+- A culprit named by its full listed path in a sentence is accepted (the longest path when
+  one ends another); bare names, two paths and unlisted ids still are not.
+- `scripts/changes_report.py` marks salvaged answers and unlisted-change answers in the
+  table.
+
+**Verified**
+- Locally: ruff, ruff format, mypy strict, 498 tests (2 live API tests skipped), 95%
+  coverage. New tests cover salvage with brackets and commas inside strings, refusing to
+  salvage when a required field or every citation is unfinished, a salvaged answer with
+  changes that keeps its culprit after one call, and repair when salvaged citations do not
+  verify. `changes_report.py` with the fake provider runs end to end.
+- Not verified yet: whether `qwen2.5:3b` does better with `changes-v2`. Pushing to `main`
+  starts the real-model workflow after CI; its numbers go in the next entry and the README.

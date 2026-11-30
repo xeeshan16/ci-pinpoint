@@ -167,6 +167,17 @@ on the most log lines"; those six cases were used while building it, so read tha
 worked example, not a measurement ([ADR 0007](docs/adr/0007-link-failures-to-the-diff-deterministically-then-let-the-model-pick.md),
 `scripts/changes_report.py`).
 
+The model's own pick is weaker. In the first real-model run (Ollama `qwen2.5:3b` on a CPU
+runner, [run 46266337871](https://github.com/xeeshan16/ci-pinpoint/actions/runs/46266337871),
+prompt `changes-v1`) it named a file the fix changed, or rightly "none", in 2 of 6. Two
+answers were lost because the reply ran into the 1,024-token output limit while listing
+citations, twice per case; one named a file in a sentence instead of by id; one picked the
+wrong file. Since then a cut-off reply keeps its finished part when its citations verify,
+citations come last in the schema with changes, and a full listed path in a sentence is
+accepted. The re-run with those changes is recorded by the same workflow; until its
+numbers are in this section, treat the model's pick as a second opinion next to the
+deterministic ranking, which is the part measured above.
+
 ### From a coding agent (MCP)
 
 `ci-pinpoint mcp` is an MCP server over stdio with four tools: `diagnose_run` (the brief),
@@ -522,7 +533,9 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
   of recall on LogChunks, and an LLM re-rank costs about 30 s per call on a CPU runner and
   did not help with a 3B model.
 - Diff linking was built against six real failures from one Java project; its weights
-  are reasoned, not fitted, and the model's culprit pick has not been measured at scale.
+  are reasoned, not fitted. The model's culprit pick was right in 2 of 6 in its first
+  real-model run (`qwen2.5:3b`), below the deterministic ranking, and has not been measured
+  at scale.
   It needs file references in the log: a failure that names no file (a timeout, a missing
   service) points at nothing, by design.
 - Small local models are weak at the category field (2 of 6 right on the labelled logs with

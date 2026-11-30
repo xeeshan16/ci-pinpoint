@@ -37,8 +37,8 @@ installed third-party code.
 With a model, only the top suspects (up to five, plus changed build or CI files, which
 logs rarely name) are shown, each with an id, its log evidence and up to ten changed lines
 centred on the line the log pointed at, within about 1,000 tokens. The model answers
-`culprit` with an id or `none`, after its citations. An id that was not offered, or an
-ambiguous answer, is dropped with a warning; a culprit is never a free-text path.
+`culprit` with an id or `none`. An id that was not offered, or an ambiguous answer, is
+dropped with a warning; a culprit is never a path the tool did not list.
 
 The diff is untrusted input like the log: secrets are redacted, lines that read like
 instructions to a model are withheld, look-alike fence tags are defused, and lines are
@@ -58,3 +58,25 @@ clipped.
   diffs across languages is needed to measure and tune them; it is on the roadmap.
 - The prompt changes only when a diff is given (`diagnose-v4+changes-v1`), so cached
   briefs and measured numbers without a diff stay valid.
+
+## Amendment (2026-11-30): field order and cut-off replies
+
+The first real-model run with diffs (`qwen2.5:3b`, six cases) lost two answers to the
+1,024-token output limit: the model was still listing citations when it was stopped, and
+the repair request was stopped at the same place. The `culprit` field came after the
+citations, so it was never written.
+
+- With changes shown, the schema order is now summary, root cause, culprit, category,
+  suggested fix, confidence, citations (`diagnose-v4+changes-v2`). The model still states
+  the cause before it picks a change; what it no longer does first is list evidence. The
+  schema without a diff keeps its order, because that order was measured (category after
+  the citations fixed a run of "compile" answers on day 4) and the measured numbers belong
+  to it.
+- A reply whose JSON object never closes is cut back to its last complete field or list
+  item and closed. Nothing that was being written is completed. It is kept only when it
+  validates and at least one citation verifies; the brief carries a warning that the reply
+  was cut off. Without a diff, a cut in the citations leaves required fields unwritten, so
+  those replies still go to repair.
+- An answer without an id that names exactly one listed path in full is taken as that
+  change. A bare file name in prose, two paths, or an id that was not offered still counts
+  as no answer.

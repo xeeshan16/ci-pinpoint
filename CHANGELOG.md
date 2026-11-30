@@ -23,6 +23,21 @@ All notable changes to this project are documented here. The format follows
   `scripts/changes_report.py`, which compares the top suspect, a grep baseline and the
   model's pick on them (run in CI without a model and in the real-model workflow).
 
+### Fixed
+- A model reply cut off at the output-token limit no longer loses the whole diagnosis: the
+  reply is cut back to its last complete field or citation and kept when it validates and
+  a citation verifies, with a warning in the brief. Otherwise the model is asked to repair
+  it as before. In the first real-model run with diffs, two of six answers were lost this
+  way.
+- A culprit the model names by its full listed path inside a sentence is accepted instead
+  of being dropped as an unlisted change.
+
+### Changed
+- With a diff, the schema lists citations last (summary, root cause, culprit, category,
+  suggested fix, confidence, citations), so a reply cut off in its citations still has
+  every other field. Prompt version `diagnose-v4+changes-v2`; the prompt without a diff is
+  unchanged.
+
 ## [0.1.0] - 2026-11-14
 
 First release: a CLI, an MCP server and a GitHub Action that find the lines that broke a
