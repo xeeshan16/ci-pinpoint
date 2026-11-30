@@ -23,6 +23,13 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   requests whose next commit fixed the build, across languages, label the fixed files, and
   report top-1 and top-3 accuracy of the linking and the model's pick against the grep
   baseline, so the reference weights can be measured and tuned.
+- **Runaway replies from small models.** With `qwen2.5:3b` about one diagnosis call in
+  ten runs to the output limit: repeating a sentence of the suggested fix, or listing
+  dozens of pasted lines as citations. The diff prompt now lists citations last and keeps
+  a cut-off reply's finished part; the prompt without a diff still lists citations before
+  the category, so such a reply cannot be kept. Try citations last there too, per-field
+  length limits where the provider's constrained decoding supports them, and a repetition
+  penalty, and keep whichever measurably helps on LogChunks and the labelled logs.
 - **MCP protocol 2026-07-28.** Support the newer handshake and `server/discover` so
   clients that only speak it can connect (today the server relies on their fallback).
 

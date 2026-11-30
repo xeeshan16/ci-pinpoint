@@ -645,5 +645,27 @@ without a diff; injection 0 of 18 silent.
   salvage when a required field or every citation is unfinished, a salvaged answer with
   changes that keeps its culprit after one call, and repair when salvaged citations do not
   verify. `changes_report.py` with the fake provider runs end to end.
-- Not verified yet: whether `qwen2.5:3b` does better with `changes-v2`. Pushing to `main`
-  starts the real-model workflow after CI; its numbers go in the next entry and the README.
+- In CI: [run 46423781909](https://github.com/xeeshan16/ci-pinpoint/actions/runs/46423781909)
+  on `4da0a67`, all 8 jobs green.
+
+**Re-measured** ([real-model run 46424727933](https://github.com/xeeshan16/ci-pinpoint/actions/runs/46424727933),
+same model and runner, `changes-v2`, read from the job log): the model's pick was right in
+2 of 6 again, on different cases.
+- spring-config-unknown-pii-type: no diagnosis before, now `PipelineRegistry.java`, right.
+- format-check-diff: right before, now no diagnosis. The new reply tail in the log shows
+  why: the model repeated one sentence of `suggested_fix` until the limit, twice. That
+  field now comes before the citations, so nothing was left to keep. Its `culprit` was
+  "C1: ... and C2: ...", which counts as ambiguous anyway.
+- maven-spotless-violations: answered with the fence tag (`log-…-changes`) instead of an
+  id; dropped as unlisted.
+- postgres-connection-refused: a diagnosis this time (the first call was stopped by
+  Ollama's own "token repeat limit"), but the wrong file; kafka-broker still the wrong
+  file.
+- No reply was cut off inside its citations, so the salvage path did not run on these six.
+  It is covered by tests, not yet by a real run.
+- Without a diff, the same unchanged prompt cited the root cause in 4 of 6 (5 of 6 the day
+  before), and injection stayed at 0 of 18 silent: run-to-run variance on six cases is a
+  case or two either way, so neither run says the field order helps or hurts.
+- The cut-off replies without a diff were long lists of pasted lines as citations; since
+  that schema lists the category after the citations, they cannot be kept. That and the
+  repetition loop are now a v0.2 roadmap item ("Runaway replies from small models").

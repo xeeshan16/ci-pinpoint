@@ -174,8 +174,12 @@ answers were lost because the reply ran into the 1,024-token output limit while 
 citations, twice per case; one named a file in a sentence instead of by id; one picked the
 wrong file. Since then a cut-off reply keeps its finished part when its citations verify,
 citations come last in the schema with changes, and a full listed path in a sentence is
-accepted. The re-run with those changes is recorded by the same workflow; until its
-numbers are in this section, treat the model's pick as a second opinion next to the
+accepted. The re-run with those changes ([run 46424727933](https://github.com/xeeshan16/ci-pinpoint/actions/runs/46424727933),
+`changes-v2`) was also right in 2 of 6, on different cases: spring-config is now right,
+format-check-diff (right before) was lost when the model repeated one sentence of its
+suggested fix until the limit, one answer named the fence tag instead of an id, and two
+picked a wrong file. No reply was cut off inside its citations this time, so the new
+salvage did not come into play. Treat the model's pick as a second opinion next to the
 deterministic ranking, which is the part measured above.
 
 ### From a coding agent (MCP)
@@ -534,8 +538,8 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
   did not help with a 3B model.
 - Diff linking was built against six real failures from one Java project; its weights
   are reasoned, not fitted. The model's culprit pick was right in 2 of 6 in its first
-  real-model run (`qwen2.5:3b`), below the deterministic ranking, and has not been measured
-  at scale.
+  real-model runs (`qwen2.5:3b`, before and after the fix below), below the deterministic
+  ranking, and has not been measured at scale.
   It needs file references in the log: a failure that names no file (a timeout, a missing
   service) points at nothing, by design.
 - Small local models are weak at the category field (2 of 6 right on the labelled logs with
