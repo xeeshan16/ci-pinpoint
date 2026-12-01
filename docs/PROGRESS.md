@@ -669,3 +669,58 @@ same model and runner, `changes-v2`, read from the job log): the model's pick wa
 - The cut-off replies without a diff were long lists of pasted lines as citations; since
   that schema lists the category after the citations, they cannot be kept. That and the
   repetition loop are now a v0.2 roadmap item ("Runaway replies from small models").
+
+## Maintenance — 2026-12-01: runaway replies
+
+Picked because CI was green in both repositories, nothing was marked pending, and the
+previous entry's roadmap item "Runaway replies from small models" was the one problem the
+last three real-model runs kept showing: 7, 8 and 5 replies per run stopped at the
+1,024-token output limit, and in the 2026-11-30 run that cost a diagnosis outright (the
+repair of a looping citation looped on the same text again).
+
+**Read first.** The logged ends of the 13 cut-off replies from the 2026-11-30 runs show
+three shapes: long lists of pasted stack frames or diff lines as citations (9), a citation
+whose text turned into `resources.resources...` with the count varying (2), and one
+sentence of `suggested_fix` repeated (2). None of them is an exact periodic loop within
+the logged 300 characters.
+
+**Built**
+- The structured-output schema bounds every free-text field (summary 300, root cause 600,
+  suggested fix 500, culprit 120, citation text 200 characters) and allows 1 to 5
+  citations. Ollama, vLLM and llama.cpp compile these into the decoding grammar.
+  `worst_case_chars` and a test keep the longest allowed reply under the default budget at
+  3 characters per token. OpenAI and Azure strict mode reject length keywords, so those two
+  providers get the schema without them (`strict_subset`). The prompt states the limits
+  (`diagnose-v5`).
+- `find_runaway`: an exact loop at the end of a cut-off reply, or else a run of three
+  words occurring at least 4 times in the last 1,500 characters (JSON keys excluded). It
+  recognises the 4 looping tails above and none of the 9 citation lists. The repair then
+  names the field and the repeated text, and the copy of the reply sent back stops before
+  the loop's second occurrence. A complete field ending in an exact loop keeps its first
+  occurrence.
+- `CountingChat` wraps the model in the real-model scripts, which now report model calls
+  and replies stopped at the output limit. ADR 0008 records the choice, including why a
+  repetition penalty was not used (citations must copy log lines verbatim).
+
+**Verified**
+- Locally: ruff, ruff format, mypy strict, 531 tests (2 live API tests skipped), 96%
+  coverage. New tests use the two real looping tails, check the schema budget, the
+  limits sent to Ollama and stripped for OpenAI and Azure, the repair and the echo, and
+  the counter across threads. The three report scripts run end to end with the fake
+  provider.
+- In CI: [run 46652750481](https://github.com/xeeshan16/ci-pinpoint/actions/runs/46652750481)
+  on `61e9cc6`, all 8 jobs green.
+
+**Measured** ([real-model run 46653710282](https://github.com/xeeshan16/ci-pinpoint/actions/runs/46653710282),
+`qwen2.5:3b` on Ollama, CPU runner, read from the job log):
+- Replies stopped at the output limit: 0 of 48 model calls (changes 0/8, labelled logs
+  0/6, with re-ranking 0/12, injection 0/22), against 7, 8 and 5 in runs 46266337871,
+  46424727933 and 46450645191. No diagnosis was lost; the run before lost one.
+- The model steps took 44 minutes, against 83, 135 and 116 (runner speed varies by about
+  1.5x, so this is a direction, not a number).
+- Everything else stayed within what six cases swing run to run: culprit pick 4/6 (4/6 in
+  the previous run on unchanged code, 2/6 before that), root cause cited 4/6 plain and 2/6
+  with re-ranking (4/6 and 4/6 before), injection 0 of 18 silent (caught 10, obeyed 10).
+- Not visible in the log: how often a field was closed at its limit rather than the model
+  staying under it. The per-case JSON is in the run's artifact.
+

@@ -23,17 +23,22 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   requests whose next commit fixed the build, across languages, label the fixed files, and
   report top-1 and top-3 accuracy of the linking and the model's pick against the grep
   baseline, so the reference weights can be measured and tuned.
-- **Runaway replies from small models.** With `qwen2.5:3b` about one diagnosis call in
-  ten runs to the output limit: repeating a sentence of the suggested fix, or listing
-  dozens of pasted lines as citations. The diff prompt now lists citations last and keeps
-  a cut-off reply's finished part; the prompt without a diff still lists citations before
-  the category, so such a reply cannot be kept. Try citations last there too, per-field
-  length limits where the provider's constrained decoding supports them, and a repetition
-  penalty, and keep whichever measurably helps on LogChunks and the labelled logs.
+- **Citations last without a diff.** The diff prompt lists citations last so a cut-off
+  reply keeps its other fields; the prompt without a diff still lists them before the
+  category. Since the schema limits (below) no reply has been cut off, so this matters only
+  for hosted models and servers without grammar support; measure it on LogChunks before
+  changing the order whose effect on the category was measured.
 - **MCP protocol 2026-07-28.** Support the newer handshake and `server/discover` so
   clients that only speak it can connect (today the server relies on their fallback).
 
 ## Done since v0.1.0
+
+- **Runaway replies from small models** (unreleased): the schema bounds every text field
+  and allows 1 to 5 citations, which Ollama compiles into the decoding grammar; a reply
+  cut off in a loop gets a repair that names it and is not echoed back with it. On the
+  real-model fixtures, replies stopped at the output limit went from 7, 8 and 5 per run to
+  0 of 48 calls ([ADR 0008](adr/0008-bound-replies-in-the-decoding-grammar.md)). A
+  repetition penalty was rejected because citations must copy log lines verbatim.
 
 - **Diff-aware diagnosis** (unreleased): `--diff` / `--diff-base`, the action's
   `diff-base` input and the MCP `diff_base` argument rank the changed files the log points

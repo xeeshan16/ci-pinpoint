@@ -24,6 +24,17 @@ All notable changes to this project are documented here. The format follows
   model's pick on them (run in CI without a model and in the real-model workflow).
 
 ### Fixed
+- Small local models no longer run away until the output-token limit on a loop or a long
+  list of pasted lines. The structured-output schema bounds every free-text field and
+  allows 1 to 5 citations; Ollama, vLLM and llama.cpp compile those limits into the
+  decoding grammar, so a looping field is closed at its limit. OpenAI and Azure strict mode
+  get the schema without the length keywords they reject. On the real-model fixtures
+  (`qwen2.5:3b`), replies stopped at the limit went from 7, 8 and 5 per run to 0 of 48
+  calls. See ADR 0008.
+- A reply cut off in a loop (exact, or a phrase repeated with small changes) gets a repair
+  request that names the field and the repeated text, and the copy of the reply sent back
+  stops before the loop: echoing it made the model continue the same loop. A complete
+  field that ends in an exact loop keeps its first occurrence.
 - A model reply cut off at the output-token limit no longer loses the whole diagnosis: the
   reply is cut back to its last complete field or citation and kept when it validates and
   a citation verifies, with a warning in the brief. Otherwise the model is asked to repair
@@ -33,6 +44,10 @@ All notable changes to this project are documented here. The format follows
   of being dropped as an unlisted change.
 
 ### Changed
+- Prompt version `diagnose-v5` (`diagnose-v5+changes-v2` with a diff): the prompt states
+  the field limits and asks for each step of the fix once. Cached v4 briefs are not reused.
+- The real-model reports (`scripts/fixture_report.py`, `changes_report.py`,
+  `injection_report.py`) count model calls and replies that stopped at the output limit.
 - With a diff, the schema lists citations last (summary, root cause, culprit, category,
   suggested fix, confidence, citations), so a reply cut off in its citations still has
   every other field. Prompt version `diagnose-v4+changes-v2`; the prompt without a diff is

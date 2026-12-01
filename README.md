@@ -179,8 +179,14 @@ accepted. The re-run with those changes ([run 46424727933](https://github.com/xe
 format-check-diff (right before) was lost when the model repeated one sentence of its
 suggested fix until the limit, one answer named the fence tag instead of an id, and two
 picked a wrong file. No reply was cut off inside its citations this time, so the new
-salvage did not come into play. Treat the model's pick as a second opinion next to the
-deterministic ranking, which is the part measured above.
+salvage did not come into play. Since `diagnose-v5` the schema bounds every text field and
+the number of citations, so Ollama's decoding grammar closes a loop at the field's limit
+([ADR 0008](docs/adr/0008-bound-replies-in-the-decoding-grammar.md)). In the next run
+([run 46653710282](https://github.com/xeeshan16/ci-pinpoint/actions/runs/46653710282))
+no reply stopped at the output limit in 48 model calls, against 7, 8 and 5 cut-off replies
+in the three runs before; the model's pick was right in 4 of 6, as in the run just before
+on unchanged code, so six cases still swing by two either way. Treat the model's pick as a
+second opinion next to the deterministic ranking, which is the part measured above.
 
 ### From a coding agent (MCP)
 
@@ -519,6 +525,10 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
 - **A small MCP protocol layer instead of the SDK** ([ADR 0005](docs/adr/0005-mcp-server-without-the-sdk.md)):
   two runtime dependencies and a fast start, tested against the official SDK client; the
   cost is following protocol revisions by hand.
+- **Bound the reply in the decoding grammar** ([ADR 0008](docs/adr/0008-bound-replies-in-the-decoding-grammar.md)).
+  Length and citation limits in the schema stop a looping small model at a field's limit
+  instead of the output limit; OpenAI and Azure strict mode get the schema without them.
+  A repetition penalty was rejected because citations must copy log lines verbatim.
 - **Link to the diff first, let the model pick second** ([ADR 0007](docs/adr/0007-link-failures-to-the-diff-deterministically-then-let-the-model-pick.md)).
   The whole diff would outweigh the excerpt and nothing would check the answer, so the
   linking is deterministic and the model only chooses among listed suspects. The cost: a
@@ -544,6 +554,9 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
   service) points at nothing, by design.
 - Small local models are weak at the category field (2 of 6 right on the labelled logs with
   `qwen2.5:3b`); treat it as a hint. Citations and the root cause are the useful part.
+- The field limits that stop runaway replies act only on servers that decode against the
+  schema (Ollama, vLLM, llama.cpp). A field closed at its limit can end mid-sentence. With
+  hosted models only the loop-aware repair applies.
 - Token counts for the excerpt are estimates (3.5 characters per token), not tokenizer-exact;
   the `accounting` tokens come from the provider's own usage. The printed cost uses indicative
   list prices (overridable) and is an estimate, not a quote.
