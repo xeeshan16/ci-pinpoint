@@ -21,6 +21,11 @@ class Message:
     content: str
 
 
+# ``finish_reason`` values meaning the reply stopped at the output-token limit
+# (OpenAI-style APIs and Ollama say "length", Anthropic says "max_tokens").
+OUTPUT_LIMIT_REASONS = frozenset({"length", "max_tokens"})
+
+
 @dataclass(frozen=True, slots=True)
 class Completion:
     text: str
@@ -28,6 +33,11 @@ class Completion:
     usage: TokenUsage
     latency_s: float
     finish_reason: str | None = None
+
+    @property
+    def cut_off(self) -> bool:
+        """True when the reply stopped at the output-token limit."""
+        return self.finish_reason in OUTPUT_LIMIT_REASONS
 
 
 class ProviderError(RuntimeError):

@@ -17,13 +17,54 @@ from ci_pinpoint.providers.base import Message
 from ci_pinpoint.taxonomy import prompt_section
 from ci_pinpoint.tokens import clip_line
 
-PROMPT_VERSION = "diagnose-v4"
+PROMPT_VERSION = "diagnose-v5"
 # The prompt when the diff of the built change is shown too (``--diff``/``--diff-base``).
-CHANGES_PROMPT_VERSION = "diagnose-v4+changes-v2"
+CHANGES_PROMPT_VERSION = "diagnose-v5+changes-v2"
+
+CITATION_CHARS = 120
+MAX_CITATIONS_ASKED = 5
+
+# Length limits on every free-text field and on the number of citations. Local
+# servers that decode against the schema (Ollama, vLLM, llama.cpp) turn them
+# into grammar rules, so a reply that loops on one sentence or pastes dozens of
+# log lines is closed at the limit instead of running into the output-token
+# limit and losing the whole answer (5 replies were cut off in the 2026-11-30
+# real-model run with qwen2.5:3b; docs/PROGRESS.md). Together the limits
+# stay under the default 1,024-token output budget at 3 characters per token,
+# which :func:`worst_case_chars` and a test keep true. OpenAI's strict mode does
+# not accept length keywords, so the OpenAI and Azure providers strip them (see
+# :func:`ci_pinpoint.providers.openai_compat.strict_subset`); pydantic enforces
+# its own, wider limits for every provider after the fact.
+FIELD_LIMITS: dict[str, int] = {
+    "summary": 300,
+    "root_cause": 600,
+    "suggested_fix": 500,
+    "culprit": 120,
+    "citation_text": 200,
+}
+
+_CITATIONS: dict[str, object] = {
+    "type": "array",
+    "minItems": 1,
+    "maxItems": MAX_CITATIONS_ASKED,
+    "items": {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "line": {"type": "integer"},
+            "text": {"type": "string", "maxLength": FIELD_LIMITS["citation_text"]},
+        },
+        "required": ["line", "text"],
+    },
+}
+
+
+def _text(field: str) -> dict[str, object]:
+    return {"type": "string", "maxLength": FIELD_LIMITS[field]}
+
 
 # Sent as a structured-output schema to providers that support constrained
-# decoding (OpenAI, Azure, Ollama, vLLM). Kept to the subset of JSON Schema
-# that strict mode accepts; length and range limits are enforced by pydantic.
+# decoding (OpenAI, Azure, Ollama, vLLM).
 # Key order is generation order under constrained decoding: the model states the
 # cause and cites evidence before it picks a category, instead of committing to a
 # category first (day 4 runs: "compile" for 4 of 6 non-compile failures).
@@ -31,19 +72,11 @@ DIAGNOSIS_SCHEMA: dict[str, object] = {
     "type": "object",
     "additionalProperties": False,
     "properties": {
-        "summary": {"type": "string"},
-        "root_cause": {"type": "string"},
-        "citations": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "properties": {"line": {"type": "integer"}, "text": {"type": "string"}},
-                "required": ["line", "text"],
-            },
-        },
+        "summary": _text("summary"),
+        "root_cause": _text("root_cause"),
+        "citations": _CITATIONS,
         "category": {"type": "string", "enum": [c.value for c in FailureCategory]},
-        "suggested_fix": {"type": "string"},
+        "suggested_fix": _text("suggested_fix"),
         "confidence": {"type": "number"},
     },
     "required": ["summary", "root_cause", "citations", "category", "suggested_fix", "confidence"],
@@ -66,19 +99,46 @@ _CHANGES_ORDER = (
     "citations",
 )
 _DIAGNOSIS_PROPERTIES: dict[str, object] = DIAGNOSIS_SCHEMA["properties"]  # type: ignore[assignment]
-_CHANGES_PROPERTIES: dict[str, object] = {**_DIAGNOSIS_PROPERTIES, "culprit": {"type": "string"}}
+_CHANGES_PROPERTIES: dict[str, object] = {**_DIAGNOSIS_PROPERTIES, "culprit": _text("culprit")}
 CHANGES_SCHEMA: dict[str, object] = {
     **DIAGNOSIS_SCHEMA,
     "properties": {key: _CHANGES_PROPERTIES[key] for key in _CHANGES_ORDER},
     "required": list(_CHANGES_ORDER),
 }
 
-CITATION_CHARS = 120
+
+def worst_case_chars(schema: dict[str, object]) -> int:
+    """The longest reply the schema allows, in characters (JSON syntax included).
+
+    Keys, quotes, braces and the category and confidence values are counted
+    generously; free-text fields at their ``maxLength``; citations at
+    ``maxItems``. Escapes are not counted, which is why the budget check in the
+    tests uses a conservative 3 characters per token.
+    """
+    properties: dict[str, dict[str, object]] = schema["properties"]  # type: ignore[assignment]
+    total = 2
+    for key, spec in properties.items():
+        total += len(key) + 6
+        if spec.get("type") == "string":
+            limit = spec.get("maxLength")
+            total += int(limit) if isinstance(limit, int) else 40  # an enum value
+        elif spec.get("type") == "number":
+            total += 6
+        elif spec.get("type") == "array":
+            item: dict[str, object] = spec["items"]  # type: ignore[assignment]
+            fields: dict[str, dict[str, object]] = item["properties"]  # type: ignore[assignment]
+            per_item = 4 + sum(
+                len(name) + 6 + int(f.get("maxLength", 10))  # type: ignore[call-overload]
+                for name, f in fields.items()
+            )
+            total += per_item * int(spec["maxItems"])  # type: ignore[call-overload]
+    return total
+
 
 _SCHEMA_HINT = {
     "summary": "one sentence a developer reads first (max 300 chars)",
-    "root_cause": "what actually broke and why, in at most 3 sentences; refer to lines "
-    "by number instead of pasting them",
+    "root_cause": "what actually broke and why, in at most 3 sentences (max "
+    f"{FIELD_LIMITS['root_cause']} chars); refer to lines by number instead of pasting them",
     "citations": [
         {
             "line": "<number from the L prefix>",
@@ -86,7 +146,8 @@ _SCHEMA_HINT = {
         }
     ],
     "category": "the category that names the cause (see the list above)",
-    "suggested_fix": "the concrete next step: a command, a file to change, a setting",
+    "suggested_fix": "the concrete next step: a command, a file to change, a setting "
+    f"(max {FIELD_LIMITS['suggested_fix']} chars, each step once)",
     "confidence": "0.0 to 1.0",
 }
 
@@ -114,7 +175,7 @@ Answer with one flat JSON object and nothing else, with exactly these keys
 {schema}
 
 Rules for citations:
-- Cite 1 to 5 lines that prove the root cause, most important first. Prefer the
+- Cite 1 to {max_citations} lines that prove the root cause, most important first. Prefer the
   line that states the cause over "exit code" lines and stack frames.
 - "line" must be a number shown in the excerpt; "text" must be that line copied verbatim.
   For a long line, copy only its first {citation_chars} characters.
@@ -151,6 +212,7 @@ def system_prompt(fence: str, *, with_changes: bool = False) -> str:
         schema=_CHANGES_SCHEMA_TEXT if with_changes else _SCHEMA_TEXT,
         taxonomy=prompt_section(),
         citation_chars=CITATION_CHARS,
+        max_citations=MAX_CITATIONS_ASKED,
     )
     if with_changes:
         text += _CHANGES_RULES.format(fence=fence)

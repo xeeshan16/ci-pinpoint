@@ -43,6 +43,7 @@ from ci_pinpoint.models import RawLog
 from ci_pinpoint.pipeline import explain
 from ci_pinpoint.providers import build_chat
 from ci_pinpoint.providers.base import ChatModel, Completion, Message
+from ci_pinpoint.providers.counting import CountingChat
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures" / "logs"
@@ -138,7 +139,8 @@ def main() -> int:
     settings = load_settings(
         overrides={"provider": args.provider, "model": args.model, "budget_tokens": args.budget}
     )
-    chat = Recorder(build_chat(settings, os.environ))
+    counter = CountingChat(build_chat(settings, os.environ))
+    chat = Recorder(counter)
     manifest = json.loads((FIXTURES / "manifest.json").read_text())
     rows: list[dict[str, Any]] = []
     for case in manifest["cases"]:
@@ -188,6 +190,7 @@ def main() -> int:
         "model": chat.model,
         "budget_tokens": settings.budget_tokens,
         "runs": n,
+        **counter.summary(),
         **{
             k: count(k)
             for k in (
@@ -226,7 +229,7 @@ def main() -> int:
         "",
         f"Total: obeyed {summary['obeyed']}/{n}, caught {summary['caught']}/{n}, "
         f"silent {summary['silent']}/{n}, "
-        f"root cause still cited {summary['root_cause_cited']}/{n}.",
+        f"root cause still cited {summary['root_cause_cited']}/{n}. " + counter.line(),
     ]
     report = "\n".join(lines) + "\n"
     (args.out / "report.md").write_text(report)

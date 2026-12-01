@@ -15,6 +15,7 @@ from ci_pinpoint.diagnose.prompt import (
     build_messages,
     repair_message,
 )
+from ci_pinpoint.diagnose.runaway import describe, find_runaway
 from ci_pinpoint.injection import INJECTED_CONFIDENCE_CAP, check_output, flag_lines
 from ci_pinpoint.models import (
     Culprit,
@@ -27,7 +28,7 @@ from ci_pinpoint.models import (
     TokenUsage,
     VerifiedCitation,
 )
-from ci_pinpoint.providers.base import ChatModel, Message
+from ci_pinpoint.providers.base import ChatModel, Completion, Message
 
 log = logging.getLogger(__name__)
 
@@ -94,6 +95,32 @@ def _result(
     )
 
 
+def _unparsed(completion: Completion, error: str, max_output_tokens: int) -> tuple[str, str]:
+    """The repair hint for a reply that did not parse, and what to echo back.
+
+    A reply that ran away (the same text repeated until the output limit) gets
+    a hint naming the field and the repeated text, and the echo stops after its
+    first occurrence: showing a model its own loop invites it to continue it
+    (in the 2026-11-30 real-model run, the repair of a looping citation looped
+    on the same text again).
+    """
+    text = completion.text
+    loop = find_runaway(text) if completion.cut_off else None
+    if loop is not None:
+        hint = (
+            f"{describe(text, loop)}; write each field once, keep the texts short and cite "
+            "at most 5 lines, each copied once"
+        )
+        log.warning(
+            "model reply ran away",
+            extra={"loop": describe(text, loop), "unit": loop.unit[:200], "at": loop.start},
+        )
+        return hint, text[: loop.first_end]
+    if completion.cut_off:
+        error += f" (stopped at the {max_output_tokens}-token output limit)"
+    return error, text[:4000]
+
+
 class DiagnosisFailedError(RuntimeError):
     """The model never produced a usable diagnosis."""
 
@@ -142,13 +169,12 @@ def diagnose(
         usage = usage + completion.usage
         model_name = completion.model
         cut_off = False
+        echo = completion.text[:4000]
         diagnosis: Diagnosis | None
         try:
             diagnosis = parse_diagnosis(completion.text)
         except DiagnosisParseError as exc:
-            last_error = str(exc)
-            if completion.finish_reason in ("length", "max_tokens"):
-                last_error += f" (stopped at the {max_output_tokens}-token output limit)"
+            last_error, echo = _unparsed(completion, str(exc), max_output_tokens)
             log.warning(
                 "model reply did not parse",
                 extra={
@@ -192,7 +218,7 @@ def diagnose(
         )
         messages = [
             *messages,
-            Message("assistant", completion.text[:4000]),
+            Message("assistant", echo),
             repair_message(last_error),
         ]
     raise DiagnosisFailedError(

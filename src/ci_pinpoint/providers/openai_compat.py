@@ -18,6 +18,28 @@ from ci_pinpoint.providers.http import JsonHttpClient
 log = logging.getLogger(__name__)
 
 
+# JSON Schema keywords that OpenAI's strict structured outputs reject. Local
+# servers (Ollama, vLLM) compile them into the decoding grammar, which is what
+# keeps a looping small model from running into the output limit.
+_LIMIT_KEYWORDS = frozenset({"maxLength", "minLength", "maxItems", "minItems"})
+# Providers whose strict mode gets the schema without those keywords.
+_STRICT_PROVIDERS = frozenset({"openai", "azure"})
+
+
+def strict_subset(schema: Mapping[str, Any]) -> dict[str, Any]:
+    """``schema`` without length and item-count keywords, at every level."""
+
+    def strip(value: Any) -> Any:
+        if isinstance(value, Mapping):
+            return {k: strip(v) for k, v in value.items() if k not in _LIMIT_KEYWORDS}
+        if isinstance(value, list):
+            return [strip(v) for v in value]
+        return value
+
+    result: dict[str, Any] = strip(schema)
+    return result
+
+
 def _usage(data: dict[str, Any]) -> TokenUsage:
     usage = data.get("usage") or {}
     return TokenUsage(
@@ -38,6 +60,7 @@ class OpenAICompatibleChat:
         provider: str = "openai-compatible",
         http: JsonHttpClient | None = None,
         extra_headers: dict[str, str] | None = None,
+        schema_limits: bool | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._model = model
@@ -45,6 +68,11 @@ class OpenAICompatibleChat:
         self._provider = provider
         self._http = http or JsonHttpClient()
         self._extra_headers = extra_headers or {}
+        # Length and item limits in the schema: kept for servers that build a
+        # grammar from it, stripped for OpenAI and Azure strict mode.
+        self._schema_limits = (
+            provider not in _STRICT_PROVIDERS if schema_limits is None else schema_limits
+        )
         # Flipped off the first time a server rejects json_schema response formats.
         self._schema_supported = True
 
@@ -94,12 +122,13 @@ class OpenAICompatibleChat:
         }
         use_schema = json_schema is not None and self._schema_supported
         if use_schema:
+            schema = dict(json_schema or {})
             payload["response_format"] = {
                 "type": "json_schema",
                 "json_schema": {
                     "name": "response",
                     "strict": True,
-                    "schema": dict(json_schema or {}),
+                    "schema": schema if self._schema_limits else strict_subset(schema),
                 },
             }
         elif json_mode or json_schema is not None:

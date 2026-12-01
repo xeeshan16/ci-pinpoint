@@ -25,6 +25,7 @@ from ci_pinpoint.logging_setup import configure
 from ci_pinpoint.models import RawLog
 from ci_pinpoint.pipeline import explain
 from ci_pinpoint.providers import build_chat, build_embedder
+from ci_pinpoint.providers.counting import CountingChat
 from ci_pinpoint.ranking import EmbeddingRanker
 from ci_pinpoint.render import render_markdown
 from ci_pinpoint.rerank import ChainRanker, LLMRanker, NamedRanker
@@ -60,7 +61,7 @@ def main() -> int:
             "rerank": True if args.rerank else None,
         }
     )
-    chat = build_chat(settings, os.environ)
+    chat = CountingChat(build_chat(settings, os.environ))
     embedder = build_embedder(settings, os.environ)
     rankers: list[NamedRanker] = [EmbeddingRanker(embedder)] if embedder is not None else []
     if settings.rerank:
@@ -119,6 +120,7 @@ def main() -> int:
         "root_cause_in_excerpt": sum(r["root_cause_in_excerpt"] for r in rows),
         "root_cause_cited": sum(r["root_cause_cited"] for r in rows),
         "category_matches": sum(r["predicted"] == r["label"] for r in rows),
+        **chat.summary(),
         "rows": rows,
     }
     (args.out / "summary.json").write_text(json.dumps(summary, indent=2))
@@ -142,7 +144,8 @@ def main() -> int:
     table += [
         "",
         f"Root cause in excerpt {summary['root_cause_in_excerpt']}/{n}, "
-        f"cited {summary['root_cause_cited']}/{n}, category {summary['category_matches']}/{n}.",
+        f"cited {summary['root_cause_cited']}/{n}, category {summary['category_matches']}/{n}. "
+        + chat.line(),
     ]
     report = "\n".join(table) + "\n\n" + "\n\n---\n\n".join(markdown) + "\n"
     (args.out / "report.md").write_text(report)

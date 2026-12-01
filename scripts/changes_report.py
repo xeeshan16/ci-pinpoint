@@ -31,6 +31,7 @@ from ci_pinpoint.logging_setup import configure
 from ci_pinpoint.models import RawLog
 from ci_pinpoint.pipeline import explain
 from ci_pinpoint.providers import build_chat
+from ci_pinpoint.providers.counting import CountingChat
 
 ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / "tests" / "fixtures" / "logs"
@@ -64,7 +65,7 @@ def main() -> int:
     args = parser.parse_args()
     configure(1, os.environ)
     settings = load_settings(overrides={"provider": args.provider, "model": args.model})
-    chat = None if args.no_llm else build_chat(settings, os.environ)
+    chat = None if args.no_llm else CountingChat(build_chat(settings, os.environ))
     manifest = json.loads((DIFFS / "manifest.json").read_text())
     args.out.mkdir(parents=True, exist_ok=True)
 
@@ -105,6 +106,7 @@ def main() -> int:
         "linking_right": sum(r["linking_right"] for r in rows),
         "grep_right": sum(r["grep_right"] for r in rows),
         "model_right": sum(r["model_right"] for r in rows) if chat else None,
+        **(chat.summary() if chat else {}),
         "rows": rows,
     }
     (args.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
@@ -147,7 +149,7 @@ def main() -> int:
         "",
         f"ci-pinpoint linking: {summary['linking_right']}/{total} · grep baseline: "
         f"{summary['grep_right']}/{total}"
-        + (f" · {model}: {summary['model_right']}/{total}" if chat else ""),
+        + (f" · {model}: {summary['model_right']}/{total}. {chat.line()}" if chat else ""),
     ]
     (args.out / "report.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))

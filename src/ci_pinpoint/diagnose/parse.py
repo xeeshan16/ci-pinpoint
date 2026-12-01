@@ -10,6 +10,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from ci_pinpoint.diagnose.runaway import collapse_repeats
 from ci_pinpoint.models import Diagnosis, FailureCategory
 
 MAX_CITATIONS = 8
@@ -129,12 +130,15 @@ def _as_confidence(value: Any) -> Any:
 def _normalise(data: dict[str, Any]) -> dict[str, Any]:
     """Fix harmless deviations small local models make, before strict validation.
 
-    Nothing here invents content: values are only moved, unwrapped or re-typed.
-    Citations still have to verify against the log afterwards.
+    Nothing here invents content: values are only moved, unwrapped or re-typed,
+    and a text field that ends in a loop (one sentence written again and again)
+    keeps only its first occurrence. Citations still have to verify against the
+    log afterwards.
     """
     out = _lift_nested(dict(data))
     for key in ("summary", "root_cause", "suggested_fix"):
-        out[key] = _as_text(out.get(key))
+        value = _as_text(out.get(key))
+        out[key] = collapse_repeats(value) if isinstance(value, str) else value
     if out.get("summary") is None and isinstance(out.get("root_cause"), str):
         out["summary"] = out["root_cause"].split("\n")[0][:300]
 
