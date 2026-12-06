@@ -68,6 +68,9 @@ def _measure(cases: tuple[Case, ...], settings: Settings) -> dict[str, object]:
                     no in case.label_lines for g in report.groups for no in g.lines
                 ),
                 "top_cause_in_excerpt": top.cause_line in shown,
+                "top_cause_labelled_not_in_excerpt": (
+                    top.cause_line in case.label_lines and top.cause_line not in shown
+                ),
                 "groups": [
                     {
                         "count": g.count,
@@ -112,7 +115,9 @@ def _summary(name: str, rows: list[dict[str, object]]) -> list[str]:
         f"{sum(bool(r['top_cause_labelled']) for r in hit)}/{len(hit)}; a failing test's "
         f"report line: {sum(bool(r['any_test_labelled']) for r in hit)}/{len(hit)}",
         f"- the largest group's cause line is already in the 2,000-token excerpt: "
-        f"{sum(bool(r['top_cause_in_excerpt']) for r in hit)}/{len(hit)}",
+        f"{sum(bool(r['top_cause_in_excerpt']) for r in hit)}/{len(hit)}; labelled but not "
+        f"in the excerpt (a labelled line the groups add): "
+        f"{sum(bool(r['top_cause_labelled_not_in_excerpt']) for r in hit)}/{len(hit)}",
     ]
     seconds = [float(r["seconds"]) for r in rows]  # type: ignore[arg-type]
     out.append(

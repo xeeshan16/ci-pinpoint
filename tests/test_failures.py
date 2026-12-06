@@ -322,7 +322,31 @@ def test_go_without_verbose_and_testify() -> None:
     assert report is not None
     causes = {g.tests[0]: g.cause for g in report.groups}
     assert causes["TestDivide"] == "calc_test.go:21: Divide(1, 0) = 0, want error"
-    assert causes["TestSum"] == "Error: Not equal: expected: 3 actual : 4"
+    assert causes["TestSum"] == "sum_test.go:9: Error: Not equal: expected: 3 actual : 4"
+
+
+def test_testify_checks_at_different_lines_are_different_causes() -> None:
+    """LogChunks getlantern/lantern 525179932 printed "Error: Should be true" for two
+    different checks; without the location they were one group."""
+    report = _report(
+        """
+        --- FAIL: TestParallelPreferChained (0.10s)
+            chained_test.go:88:
+                \tError Trace:\tchained_test.go:88
+                \tError:      \tShould be true
+        --- FAIL: TestChainedThenFronted (0.10s)
+            chained_test.go:131:
+                \tError Trace:\tchained_test.go:131
+                \tError:      \tShould be true
+        FAIL
+        """
+    )
+    assert report is not None
+    assert report.distinct_causes == 2
+    assert [g.cause for g in report.groups] == [
+        "chained_test.go:88: Error: Should be true",
+        "chained_test.go:131: Error: Should be true",
+    ]
 
 
 JEST = """

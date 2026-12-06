@@ -55,7 +55,8 @@ _EXCEPTION_LINE = re.compile(
 )
 _ASSERTION = re.compile(
     r"\bassert|\bexpect(?:ed|ing)?\b|AssertionFailedError|ComparisonFailure|"
-    r"\bto (?:be|equal|have|include|match|contain)\b",
+    r"\bto (?:be|equal|have|include|match|contain)\b|"
+    r"\bshould\b|\bnot equal\b|\bwant\b|\bgot\b",  # testify and Go's "got X, want Y"
     re.IGNORECASE,
 )
 _RUBY_EXCEPTION = re.compile(r"^\s*(?:[A-Z]\w*::)*[A-Z]\w+:\s*$")  # "ActiveRecord::RecordInvalid:"
@@ -312,7 +313,8 @@ def _unittest(lines: Sequence[LogLine]) -> list[_Failure]:
 # --- Go -----------------------------------------------------------------------------------
 
 _GO_FAIL = re.compile(r"^(?P<indent>\s*)--- FAIL: (?P<name>\S+) \(")
-_GO_MESSAGE = re.compile(r"^\s+(?:[\w.\-/]+\.go:\d+: |Error Trace:|Error:|panic:)")
+_GO_LOCATION = re.compile(r"^\s+[\w.\-/]+\.go:\d+:")
+_GO_MESSAGE = re.compile(r"^\s+(?:[\w.\-/]+\.go:\d+:(?:\s|$)|Error Trace:|Error:|panic:)")
 _GO_STOP = re.compile(
     r"^\s*(?:--- (?:FAIL|PASS|SKIP):|=== (?:RUN|PAUSE|CONT|NAME))|^(?:FAIL|ok|PASS)\b"
 )
@@ -358,7 +360,16 @@ def _go(lines: Sequence[LogLine]) -> list[_Failure]:
         errors = [ln for ln in messages if re.match(r"^\s*Error:\s+\S", ln.text)]
         first = errors[0] if errors else messages[0]
         rest = _content(block[block.index(first) + 1 :])
-        out.append(_Failure(name, "go", line.no, first.no, _joined(first, rest)))
+        cause = _joined(first, rest)
+        if errors:
+            # Keep testify's "file_test.go:N:" line: "Error: Should be true" alone is the
+            # same text for every failed check, and the location tells two checks apart.
+            located = [
+                ln for ln in messages[: messages.index(first)] if _GO_LOCATION.match(ln.text)
+            ]
+            if located:
+                cause = _clip(f"{located[-1].text.strip()} {cause}")
+        out.append(_Failure(name, "go", line.no, first.no, cause))
     return out
 
 
