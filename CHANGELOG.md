@@ -7,6 +7,19 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Failing tests grouped by cause: the brief lists the failing tests the log reports (Maven
+  Surefire/Failsafe, Gradle, pytest, unittest, Go, Jest, Vitest, RSpec, Minitest), each with
+  the line that states its cause (the last `Caused by:` of a Java chain, the exception a
+  Python traceback ends with, or the first message line), grouped when the causes match
+  with numbers, hashes, timestamps and ids masked; assertion messages must match exactly.
+  Shown in text, Markdown (job summary), JSON (`failures`) and the annotation, with no model
+  call. On the opening example's log, 18 of 19 failures share one root cause line. See
+  ADR 0009.
+- MCP: a `list_failures` tool returns every cause group with its tests and line numbers, so
+  an agent can fix a many-test failure one cause at a time.
+- `scripts/failures_report.py`, run in CI on LogChunks and the fixtures: how many logs
+  yield failing tests, how often they share a cause, whether the cause lines are labelled,
+  and a fixed sample printed for checking by hand.
 - Which change broke it: `explain --diff PATH|-` and `--diff-base REF` read the diff that
   was built (`git diff REF...HEAD`) and rank the changed files by how the log refers to
   them (Python tracebacks, JVM frames and class names, `path:line` compiler and linter

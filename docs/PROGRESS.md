@@ -724,3 +724,55 @@ the logged 300 characters.
 - Not visible in the log: how often a field was closed at its limit rather than the model
   staying under it. The per-case JSON is in the run's artifact.
 
+## Maintenance — 2026-12-06: failing tests grouped by cause
+
+**Why.** CI was green on main and nothing in the README was pending. The first v0.2 items
+need data this environment cannot fetch (GitHub Actions logs of other repositories, a hosted
+model), so the next one that fits a day was "per-test failures as separate findings". The
+README's own opening example is a job with 19 failing tests and one diagnosis; nothing in
+the brief said whether one cause explains all 19.
+
+**Built**
+- `failures.py`: parsers for Maven Surefire/Failsafe (JUnit 4 and 5 blocks, else the
+  `Failures:` / `Errors:` summary), Gradle, pytest (short summary, else sections),
+  unittest, Go (messages before the result under `-v`, after it without; parents of failed
+  subtests dropped; testify's check location kept), Jest, Vitest, RSpec and Minitest. The
+  cause is the last `Caused by:`, the final exception of a traceback, or the first message
+  line, joined with the next lines when it has no message of its own. Groups by masked
+  cause (the template miner's masks); assertion messages verbatim. ADR 0009.
+- `Brief.failures` in JSON, the five largest groups in text and Markdown, one line in the
+  annotation, and an MCP `list_failures` tool with every group and test (up to 20 each).
+  Cause lines that read like instructions are marked. The excerpt and the prompt are
+  unchanged, so the measured selection and real-model numbers still hold.
+- `scripts/failures_report.py`, run in the CI eval job on LogChunks and the fixtures.
+
+**Found by the measurement.** The first CI run's sample grouped getlantern/lantern's two
+failures as one cause because testify prints "Error: Should be true" for every check
+(`76273c8` keeps the `file_test.go:N:` line). The next run still grouped them: that 2018
+log has no such line, only `Error Trace:` (`66d5b4d`). Both tests turned out to fail at
+the same line, `proxied_test.go:126`, a shared helper, so the final group is right.
+
+**Verified**
+- Locally: ruff, ruff format, mypy strict, 562 tests (2 live API tests skipped), 95%
+  coverage (91% of `failures.py`). Tests cover one realistic report per format, the
+  grouping rules, the caps, injection marking, rendering, the MCP tool and the real
+  19-failure log.
+- In CI: green on `8982378` ([run 47652525404](https://github.com/xeeshan16/ci-pinpoint/actions/runs/47652525404)),
+  `76273c8` ([run 47653467770](https://github.com/xeeshan16/ci-pinpoint/actions/runs/47653467770))
+  and `66d5b4d` ([run 47654256690](https://github.com/xeeshan16/ci-pinpoint/actions/runs/47654256690)),
+  all 8 jobs. The LogChunks line-recall gate is unaffected (selection unchanged).
+
+**Measured** (no model, all 773 aligned LogChunks logs, run 47654256690, read from the job
+log): 72 logs report failing tests (Go 23, pytest 23, Gradle 10, Surefire 10, Jest 3, RSpec
+2, Minitest 1), 716 tests in all. Of the 33 logs with 2+ failing tests, 25 have tests that
+share a cause and 11 have a single cause for all. A group's cause line is labelled in 64 of
+72 logs (the largest group's in 58). The largest group's cause line is in the 2,000-token
+excerpt in 46 of 72; in 15 it is labelled and that line is not in the excerpt (the same
+text may appear elsewhere in it). Hand check of the printed extractions for the 15-log sample
+(names and cause lines, not the whole logs): all read as real test failures with a fitting
+cause; nginx-proxy's refused connection is split into three groups
+by URL path (a known limit of literal grouping).
+
+**Not done**: the model does not see the groups yet; that is the new top v0.2 roadmap item,
+to be measured on the 33 multi-failure LogChunks logs and the real-model fixtures.
+

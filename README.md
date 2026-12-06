@@ -188,11 +188,47 @@ in the three runs before; the model's pick was right in 4 of 6, as in the run ju
 on unchanged code, so six cases still swing by two either way. Treat the model's pick as a
 second opinion next to the deterministic ranking, which is the part measured above.
 
+### Many failing tests, one cause?
+
+When a job fails many tests, the brief lists them grouped by the cause they share, with
+the line that states each cause. No model is involved, so it is there with `--no-llm` too.
+On the opening example's log (the same public run, saved in `tests/fixtures/logs`):
+
+```console
+$ ci-pinpoint explain tests/fixtures/logs/spring-config-unknown-pii-type.log.gz --no-llm --budget 800
+✖ tests/fixtures/logs/spring-config-unknown-pii-type.log.gz
+  failed step: Run ./mvnw -B -ntp -Dspotless.check.skip=true verify
+
+  Failing tests: 19, 2 distinct causes (surefire)
+     18 x L715    Caused by: java.lang.IllegalArgumentException: unknown PII type 'pan,iban,email,phone'; use pan, iban, email or phone
+          EnricherAutoConfigurationTest.hostedProvidersNeedTheirCredentials, EnricherAutoConfigurationTest.bindsPipelineWithDefaults, EnricherAutoConfigurationTest.createsTopicsWhenAsked, +15 more
+      1 x L1877   java.lang.AssertionError: Expecting throwable message: "unknown PII type 'pan,iban,email,phone'; use pan, iban, email or phone"
+          EnricherAutoConfigurationTest.exactlyOnceWithoutTransactionsFailsStartup
+
+  excerpt: 800 of ~161,427 tokens (99.5% smaller), 4 block(s)
+  [...]
+```
+
+(Real output, run locally at commit `66d5b4d`; the excerpt is cut here.) Eighteen tests end
+in the same root exception, so there is one thing to fix, not nineteen; the nineteenth
+asserts on that message, so it is listed apart. The excerpt already contained the message
+(at L3567, under another test); what it could not say is that 18 of the 19 failures come
+from it.
+
+Read from Maven Surefire/Failsafe (JUnit 4 and 5), Gradle, pytest, unittest, Go, Jest,
+Vitest, RSpec and Minitest output. The cause is the root of a Java exception chain (the last
+`Caused by:`), the exception a Python traceback ends with, or the first message under the
+test. Causes are grouped with numbers, hashes, timestamps and ids masked, except assertion
+messages, which must match exactly: two different `expected 3 but was 4` failures are two
+problems. The groups are in the JSON brief (`failures`), the Markdown job summary, the
+annotation and the MCP `list_failures` tool
+([ADR 0009](docs/adr/0009-group-failing-tests-by-cause-without-a-model.md)).
+
 ### From a coding agent (MCP)
 
-`ci-pinpoint mcp` is an MCP server over stdio with four tools: `diagnose_run` (the brief),
-`get_excerpt` (the selected lines, no model), `search_log` and `get_log_lines` (to follow a
-citation). The agent gets a few-KB brief instead of the raw log; with `diff_base` (for
+`ci-pinpoint mcp` is an MCP server over stdio with five tools: `diagnose_run` (the brief),
+`get_excerpt` (the selected lines, no model), `list_failures` (failing tests grouped by
+cause, no model), `search_log` and `get_log_lines` (to follow a citation). The agent gets a few-KB brief instead of the raw log; with `diff_base` (for
 example `origin/main`), `diagnose_run` also says which of the branch's changed files the
 failure points at. In Claude Code:
 
@@ -312,6 +348,8 @@ flowchart LR
     D -.-> L
     L -.->|top suspects, ids,<br/>redacted hunks| E
     L -.-> G
+    S --> Q[failing tests<br/>grouped by root cause]
+    Q --> G
     G --> O1[CLI]
     G --> O2[MCP tools<br/>for coding agents]
     G --> O3[GitHub Action<br/>job summary + annotations]
@@ -354,6 +392,10 @@ flowchart LR
    resolved to changed files and scored, most for a line inside a changed hunk and near
    the failure. The top suspects and their changed lines go to the model, which may blame
    one by id; the brief lists the suspects with their evidence either way.
+8. **Group failing tests.** Test reports in nine formats are read from the redacted log;
+   each failing test gets its cause line (the last `Caused by:`, the final exception of a
+   traceback, or the first message), and tests whose masked causes match form a group.
+   No model; the excerpt and the prompt do not change.
 
 Design decisions are recorded in [docs/adr](docs/adr).
 
@@ -478,6 +520,29 @@ model followed the payload in 8 of 18 raw replies and **none reached the brief u
 (0/18 silent). An injected log still degrades the diagnosis: the labelled cause was cited in
 7, 10 and 7 of 18 runs across the three measurements.
 
+**Failing tests grouped by cause** (no model; all 773 aligned LogChunks logs, at commit
+`66d5b4d`, [CI run 47654256690](https://github.com/xeeshan16/ci-pinpoint/actions/runs/47654256690), `scripts/failures_report.py`):
+
+| | LogChunks |
+|---|---|
+| logs that report failing tests in a supported format | 72 of 773 (9.3%): Go 23, pytest 23, Gradle 10, Surefire 10, Jest 3, RSpec 2, Minitest 1 |
+| failing tests found / cause groups per log | 716 tests; median 1 and 1, max 81 and 43 |
+| logs with 2+ failing tests where 2+ share a cause | 25 of 33 (all tests share one cause in 11) |
+| a group's cause line is a labelled line | 64 of 72 (the largest group's: 58) |
+| the largest group's cause line is in the 2,000-token excerpt | 46 of 72 |
+| ... labelled, but that line is not in the excerpt | 15 of 72 |
+
+Most LogChunks failures are compile, dependency or setup errors, so few logs have tests to
+group. LogChunks labels the lines that explain the failure, not each test, so the table
+says the cause lines are relevant, not that every failing test was found; the "not in the
+excerpt" row counts the line, and the same message can still appear elsewhere in the
+excerpt (it does in the opening example). A hand check of the extractions the script prints
+for 15 logs sampled with a fixed seed (test names and cause lines, not the whole logs) found
+all 15 reading as real test failures with a fitting cause; one grouping was split by URL (12, 4 and 3 tests of nginx-proxy behind the same refused
+connection, reached through three paths) and one was too broad until testify's check
+location was kept in the cause (`66d5b4d`). On the fixtures, 3 of 6 logs report failing tests
+(21 in all; the opening example's 19 form two groups).
+
 Reproduce it, or score your own labelled logs:
 
 ```bash
@@ -552,6 +617,11 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
   ranking, and has not been measured at scale.
   It needs file references in the log: a failure that names no file (a timeout, a missing
   service) points at nothing, by design.
+- Failing-test groups need one of the nine supported report formats (TAP, NUnit,
+  xUnit.net, PHPUnit, Cargo and Mocha's default reporter are not read yet), and the model
+  does not see them yet. Grouping is literal: the same refused service reached through two
+  different URLs gives two groups. LogChunks labels the failure, not each test, so how
+  completely tests are found is checked on fixtures and by hand, not measured.
 - Small local models are weak at the category field (2 of 6 right on the labelled logs with
   `qwen2.5:3b`); treat it as a hint. Citations and the root cause are the useful part.
 - The field limits that stop runaway replies act only on servers that decode against the
@@ -578,8 +648,8 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
 
 The full list is in [docs/ROADMAP.md](docs/ROADMAP.md). The three that matter most: a
 labelled GitHub Actions evaluation set (LogChunks is Travis CI from 2018 to 2019),
-model-level evaluation at scale against hosted models with a cost cap, and one finding per
-failure group when a job fails many tests for different reasons.
+model-level evaluation at scale against hosted models with a cost cap, and showing the
+failing-test groups to the model, with one diagnosis per group when the causes differ.
 
 ## License
 

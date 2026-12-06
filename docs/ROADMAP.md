@@ -15,9 +15,10 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   logs against a hosted model with a cost cap, and report citation precision/recall
   with confidence intervals, against a model-level baseline (the same model given the
   `tail` of the log instead of the selected excerpt).
-- **Per-test failures as separate findings.** A job with 19 failing tests gets one
-  diagnosis today. Group failures by exception template and diagnose each group, so an
-  agent can fix them one by one.
+- **Show the failing-test groups to the model.** The groups (below) are in the brief but not
+  in the prompt. Give the model the largest groups' cause lines so its diagnosis says which
+  group it explains, and diagnose each group separately when the causes differ; measure on
+  the 33 LogChunks logs with 2+ failing tests and the real-model fixtures before keeping it.
 - **A labelled set of failures with their diffs.** Diff-aware diagnosis (below) was built
   against six real failures from one Java project. Mine failed runs of public pull
   requests whose next commit fixed the build, across languages, label the fixed files, and
@@ -32,6 +33,12 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   clients that only speak it can connect (today the server relies on their fallback).
 
 ## Done since v0.1.0
+
+- **Failing tests grouped by cause** (unreleased): nine report formats, the root-cause line
+  per test, groups by masked cause (assertions verbatim), in every output and the MCP
+  `list_failures` tool. On LogChunks, 72 of 773 logs report failing tests; in 25 of the 33
+  with two or more, tests share a cause
+  ([ADR 0009](adr/0009-group-failing-tests-by-cause-without-a-model.md)).
 
 - **Runaway replies from small models** (unreleased): the schema bounds every text field
   and allows 1 to 5 citations, which Ollama compiles into the decoding grammar; a reply
@@ -59,6 +66,10 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   config file.
 
 ## Good first issues
+
+- **One more test report format** for failing-test groups (TAP, NUnit, xUnit.net, PHPUnit,
+  Cargo or Mocha's default reporter), with a real log snippet as the test:
+  `src/ci_pinpoint/failures.py`, `tests/test_failures.py`.
 
 - **A `ci-pinpoint lines <source> <start> <end>` subcommand** that prints a line range
   with the same caps as the MCP `get_log_lines` tool, to follow a citation from a shell:

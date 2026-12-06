@@ -11,6 +11,7 @@ context.
 |---|---|---|
 | `diagnose_run` | summary, root cause, evidence lines (each checked against the log), suggested fix; the category is labelled a hint | yes |
 | `get_excerpt` | the lines ci-pinpoint selects as the likely failure, within a token budget | no |
+| `list_failures` | the failing tests, grouped by the cause they share, each cause with the line that states it (Surefire, Gradle, pytest, unittest, Go, Jest, Vitest, RSpec, Minitest) | no |
 | `search_log` | regex (or literal) matches over the whole normalised log, with line numbers and context | no |
 | `get_log_lines` | a range of lines, e.g. around a cited `L1234`, at most 300 at a time | no |
 
@@ -26,6 +27,11 @@ working in), and the brief lists the changed files the log points at, with the l
 hunk behind each; the model may name one as the culprit. An agent that broke CI on its own
 branch can ask *"CI failed on <run URL>; which of my changes did it?"* and get the file and
 the line back.
+
+`list_failures` is for jobs that fail many tests: it returns every cause group (largest
+first, up to 20) with up to 20 test names each and the exact count, so an agent can fix one
+cause, then read the next group's lines with `get_log_lines`. The brief from `diagnose_run`
+carries the same groups in its `failures` field.
 
 `diagnose_run` sends progress notifications when the client asks for them, and returns
 `structuredContent` (the brief as JSON, without the excerpt) to clients on protocol
