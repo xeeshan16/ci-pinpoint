@@ -313,6 +313,7 @@ def _unittest(lines: Sequence[LogLine]) -> list[_Failure]:
 # --- Go -----------------------------------------------------------------------------------
 
 _GO_FAIL = re.compile(r"^(?P<indent>\s*)--- FAIL: (?P<name>\S+) \(")
+_GO_TRACE = re.compile(r"^\s*Error Trace:\s+(?P<where>\S+\.go:\d+)")
 _GO_LOCATION = re.compile(r"^\s+[\w.\-/]+\.go:\d+:")
 _GO_MESSAGE = re.compile(r"^\s+(?:[\w.\-/]+\.go:\d+:(?:\s|$)|Error Trace:|Error:|panic:)")
 _GO_STOP = re.compile(
@@ -362,13 +363,15 @@ def _go(lines: Sequence[LogLine]) -> list[_Failure]:
         rest = _content(block[block.index(first) + 1 :])
         cause = _joined(first, rest)
         if errors:
-            # Keep testify's "file_test.go:N:" line: "Error: Should be true" alone is the
-            # same text for every failed check, and the location tells two checks apart.
-            located = [
-                ln for ln in messages[: messages.index(first)] if _GO_LOCATION.match(ln.text)
-            ]
-            if located:
-                cause = _clip(f"{located[-1].text.strip()} {cause}")
+            # Keep where testify says the check failed: "Error: Should be true" alone is
+            # the same text for every failed check. Newer versions print a
+            # "file_test.go:N:" line first; older ones only "Error Trace:  file_test.go:N".
+            earlier = messages[: messages.index(first)]
+            located = [ln.text.strip() for ln in earlier if _GO_LOCATION.match(ln.text)]
+            traces = [m["where"] for ln in earlier if (m := _GO_TRACE.match(ln.text)) is not None]
+            where = located[-1] if located else (f"{traces[-1]}:" if traces else None)
+            if where:
+                cause = _clip(f"{where} {cause}")
         out.append(_Failure(name, "go", line.no, first.no, cause))
     return out
 

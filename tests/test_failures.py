@@ -349,6 +349,25 @@ def test_testify_checks_at_different_lines_are_different_causes() -> None:
     ]
 
 
+def test_older_testify_without_a_location_line_uses_the_error_trace() -> None:
+    report = _report(
+        """
+        --- FAIL: TestParallelPreferChained (0.10s)
+                Error Trace:    chained_test.go:88
+                Error:          Should be true
+        --- FAIL: TestChainedThenFronted (0.10s)
+                Error Trace:    chained_test.go:131
+                Error:          Should be true
+        FAIL
+        """
+    )
+    assert report is not None
+    assert [g.cause for g in report.groups] == [
+        "chained_test.go:88: Error: Should be true",
+        "chained_test.go:131: Error: Should be true",
+    ]
+
+
 JEST = """
 FAIL src/sum.test.js
   sum
