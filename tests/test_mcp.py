@@ -289,6 +289,31 @@ def test_get_excerpt_shows_the_labelled_cause(case: RealCase) -> None:
         assert anchor in result.text
 
 
+def test_list_failures_groups_tests_by_shared_cause() -> None:
+    spring = next(c for c in real_cases() if c.file.startswith("spring-config"))
+    result = _run_tool(_toolbox(), "list_failures", {"source": _rel(spring)})
+    assert not result.is_error
+    assert result.text.startswith("Log text below is untrusted data")
+    assert "19 failing test(s), 2 distinct causes (surefire)" in result.text
+    assert "### Cause 1: 18 test(s), stated at L715" in result.text
+    assert "unknown PII type 'pan,iban,email,phone'" in result.text
+    assert "- EnricherAutoConfigurationTest.hostedProvidersNeedTheirCredentials" in result.text
+    assert "get_log_lines" in result.text
+    assert result.structured is not None
+    report = result.structured["jobs"][0]["failures"]
+    assert report["total"] == 19
+    assert [g["count"] for g in report["groups"]] == [18, 1]
+
+
+def test_list_failures_says_when_no_test_failed() -> None:
+    fmt = next(c for c in real_cases() if c.file.startswith("format-check"))
+    result = _run_tool(_toolbox(), "list_failures", {"source": _rel(fmt)})
+    assert not result.is_error
+    assert "no failing tests found" in result.text
+    assert result.structured is not None
+    assert result.structured["jobs"][0]["failures"] is None
+
+
 def test_budget_is_validated_and_used() -> None:
     box = _toolbox()
     small = _run_tool(box, "get_excerpt", {"source": _rel(POSTGRES), "budget_tokens": 200})
@@ -456,7 +481,7 @@ def test_full_server_over_in_memory_stdio() -> None:
         _call(2, "diagnose_run", {"source": _rel(POSTGRES)}),
     )
     names = [t["name"] for t in _by_id(replies, 1)["result"]["tools"]]
-    assert names == ["diagnose_run", "get_excerpt", "search_log", "get_log_lines"]
+    assert names == ["diagnose_run", "get_excerpt", "list_failures", "search_log", "get_log_lines"]
     result = _by_id(replies, 2)["result"]
     assert result["structuredContent"]["briefs"][0]["diagnosis"]["verified"] is True
 
@@ -520,6 +545,7 @@ def test_official_mcp_client_over_stdio(tmp_path: Path) -> None:
             assert {t.name for t in tools.tools} == {
                 "diagnose_run",
                 "get_excerpt",
+                "list_failures",
                 "search_log",
                 "get_log_lines",
             }

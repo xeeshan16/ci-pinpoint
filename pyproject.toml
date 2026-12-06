@@ -76,7 +76,8 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S", "PLR", "PLC0415"]
+# Test fixtures quote real log output, glyphs included (Jest, Vitest).
+"tests/**" = ["S", "PLR", "PLC0415", "RUF001"]
 "examples/**" = ["S101"]
 # Telemetry is an optional dependency loaded lazily, behind a module-level singleton.
 "src/ci_pinpoint/telemetry.py" = ["PLC0415", "PLW0603"]

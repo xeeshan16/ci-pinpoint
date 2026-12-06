@@ -95,6 +95,10 @@ jobs:
           for u in unlocated[:25]:
               print(f"  {u['id']}: {u['reason']} ({u['found']}/{u['wanted']} chunk lines)")
           PY
+      - name: failing tests grouped by cause (LogChunks and the fixtures, no model)
+        run: |
+          uv run python scripts/failures_report.py --data .data/logchunks --out reports/failures
+          cat reports/failures/failures.md >> "$GITHUB_STEP_SUMMARY"
       - name: eval on the hand-labelled GitHub Actions fixtures
         run: |
           uv run ci-pinpoint eval --dataset manifest --data tests/fixtures/logs --out reports/eval-fixtures

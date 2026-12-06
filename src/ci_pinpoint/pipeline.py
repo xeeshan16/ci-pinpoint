@@ -13,6 +13,7 @@ from ci_pinpoint.changes.prompt import render_changes
 from ci_pinpoint.config import Settings
 from ci_pinpoint.diagnose import DiagnosisFailedError, diagnose
 from ci_pinpoint.diagnose.prompt import CHANGES_PROMPT_VERSION, PROMPT_VERSION
+from ci_pinpoint.failures import failure_report
 from ci_pinpoint.heuristics import build_excerpt
 from ci_pinpoint.injection import flag_lines
 from ci_pinpoint.models import (
@@ -153,6 +154,8 @@ def explain(
         excerpt = build_excerpt(normalized, settings.budget_tokens, ranker)
         rerank_usage = ranker_usage(ranker) - rerank_before
     stats = _stats(normalized, excerpt)
+    with telemetry.stage("failures", source=raw.source):
+        failures = failure_report(normalized)
     report = None
     if changes is not None:
         with telemetry.stage("link", source=raw.source, files=len(changes.files)):
@@ -172,6 +175,7 @@ def explain(
         ),
         accounting=_accounting(chat, rerank_usage, env),
         changes=report,
+        failures=failures,
     )
     log.info(
         "excerpt selected",
@@ -182,6 +186,7 @@ def explain(
             "blocks": len(excerpt.blocks),
             "candidates": excerpt.candidates,
             "ranked_with": brief.ranked_with,
+            "failing_tests": failures.total if failures else 0,
         },
     )
     if chat is None or not excerpt.blocks:

@@ -6,10 +6,12 @@ import json
 from collections.abc import Sequence
 
 from ci_pinpoint.heuristics import score_text
-from ci_pinpoint.models import Accounting, Brief, ChangeReport, CitationStatus
+from ci_pinpoint.models import Accounting, Brief, ChangeReport, CitationStatus, FailureReport
 
 FORMATS = ("text", "markdown", "json")
 MAX_LINE_CHARS = 240
+MAX_GROUPS_SHOWN = 5
+MAX_NAMES_SHOWN = 3
 
 
 def _clip(text: str, limit: int = MAX_LINE_CHARS) -> str:
@@ -131,6 +133,73 @@ def changes_markdown(brief: Brief) -> list[str]:
     return out
 
 
+def short_test_name(name: str) -> str:
+    """``Class.method`` for a fully qualified JVM test name; other names unchanged."""
+    if "::" in name or "/" in name or " > " in name:
+        return name
+    parts = name.split(".")
+    if len(parts) > 2 and parts[-2][:1].isupper():
+        return ".".join(parts[-2:])
+    return name
+
+
+def _failures_header(report: FailureReport) -> str:
+    causes = (
+        "1 cause" if report.distinct_causes == 1 else f"{report.distinct_causes} distinct causes"
+    )
+    return f"{report.total}, {causes} ({', '.join(report.frameworks)})"
+
+
+def _names(names: list[str], count: int) -> str:
+    shown = [short_test_name(n) for n in names[:MAX_NAMES_SHOWN]]
+    more = count - len(shown)
+    return ", ".join(shown) + (f", +{more} more" if more > 0 else "")
+
+
+def failures_text(brief: Brief) -> list[str]:
+    """The failing tests grouped by cause, for the terminal (empty when none)."""
+    report = brief.failures
+    if report is None:
+        return []
+    out = ["", f"  Failing tests: {_failures_header(report)}"]
+    for g in report.groups[:MAX_GROUPS_SHOWN]:
+        flag = "  [instruction-like text, data only]" if g.untrusted else ""
+        out.append(f"    {g.count:>3} x L{g.cause_line:<6} {_clip(g.cause, 180)}{flag}")
+        out.append(f"          {_names(g.tests, g.count)}")
+    hidden = report.distinct_causes - min(len(report.groups), MAX_GROUPS_SHOWN)
+    if hidden > 0:
+        out.append(f"    … {hidden} more cause(s) in the JSON output")
+    return out
+
+
+def failures_markdown(brief: Brief) -> list[str]:
+    report = brief.failures
+    if report is None:
+        return []
+    out = ["", f"**Failing tests:** {_failures_header(report)}", ""]
+    for g in report.groups[:MAX_GROUPS_SHOWN]:
+        noun = "test" if g.count == 1 else "tests"
+        flag = " _(instruction-like text, data only)_" if g.untrusted else ""
+        out.append(
+            f"- **{g.count} {noun}** · `L{g.cause_line}` {_md_code(_clip(g.cause, 200))}{flag}"
+            f" — {_names(g.tests, g.count)}"
+        )
+    hidden = report.distinct_causes - min(len(report.groups), MAX_GROUPS_SHOWN)
+    if hidden > 0:
+        out.append(f"- _{hidden} more cause(s) in the JSON output_")
+    return out
+
+
+def _failures_annotation(report: FailureReport | None) -> str:
+    if report is None or not report.groups:
+        return ""
+    top = report.groups[0]
+    return (
+        f"\nFailing tests: {_failures_header(report)}; largest: {top.count} x "
+        f"L{top.cause_line}: {_clip(top.cause, 200)}"
+    )
+
+
 def _format_cost(cost: float | None) -> str:
     if cost is None:
         return "cost n/a"
@@ -208,6 +277,7 @@ def render_text(brief: Brief, *, show_excerpt: bool = False) -> str:
     else:
         show_excerpt = True
     out += changes_text(brief)
+    out += failures_text(brief)
     out += ["", f"  excerpt: {_reduction(brief)}"]
     cost_line = _accounting_line(brief.accounting)
     if cost_line:
@@ -253,6 +323,7 @@ def render_markdown(brief: Brief, *, show_excerpt: bool = True, category_hint: b
     elif brief.error:
         out += ["", f"> diagnosis failed: {brief.error}"]
     out += changes_markdown(brief)
+    out += failures_markdown(brief)
     out += ["", f"_Excerpt: {_reduction(brief)}._"]
     cost_line = _accounting_line(brief.accounting)
     if cost_line:
@@ -303,6 +374,7 @@ def github_annotation(brief: Brief) -> str:
             message += f"\nChanged file the log points at most: {brief.changes.suspects[0].path}"
     else:
         message = "No failure lines found in the log."
+    message += _failures_annotation(brief.failures)
     return (
         f"::notice title={_escape_command(_clip(title, 120), prop=True)}::"
         f"{_escape_command(_clip(message, 1500))}"
