@@ -122,8 +122,9 @@ Running `explain` again on the same log with the same settings is answered from 
 cache, with no model call. Useful flags: `--format markdown|json` (Markdown for PR comments and job summaries, JSON for
 agents and scripts), `--no-llm` (just the selected lines), `--budget 4000` (excerpt size in
 tokens), `--diff-base origin/main` or `--diff pr.diff` (which changed files the failure
-points at, below), `--rerank` (one extra model call to re-rank candidate blocks), `--no-redact`,
-`--show-excerpt`, `-v`.
+points at, below), `--rerank` (one extra model call to re-rank candidate blocks),
+`--test-groups` (tell the model the failing-test groups and report which it explains, below),
+`--no-redact`, `--show-excerpt`, `-v`.
 
 Exit codes: `0` diagnosed with at least one verified citation (or `--no-llm`), `1` the model
 could not produce a verified diagnosis (the selected lines are still printed), `2` bad input
@@ -200,16 +201,16 @@ $ ci-pinpoint explain tests/fixtures/logs/spring-config-unknown-pii-type.log.gz 
   failed step: Run ./mvnw -B -ntp -Dspotless.check.skip=true verify
 
   Failing tests: 19, 2 distinct causes (surefire)
-     18 x L715    Caused by: java.lang.IllegalArgumentException: unknown PII type 'pan,iban,email,phone'; use pan, iban, email or phone
-          EnricherAutoConfigurationTest.hostedProvidersNeedTheirCredentials, EnricherAutoConfigurationTest.bindsPipelineWithDefaults, EnricherAutoConfigurationTest.createsTopicsWhenAsked, +15 more
-      1 x L1877   java.lang.AssertionError: Expecting throwable message: "unknown PII type 'pan,iban,email,phone'; use pan, iban, email or phone"
-          EnricherAutoConfigurationTest.exactlyOnceWithoutTransactionsFailsStartup
+    G1   18 x L715    Caused by: java.lang.IllegalArgumentException: unknown PII type 'pan,iban,email,phone'; use pan, iban, email or phone
+              EnricherAutoConfigurationTest.hostedProvidersNeedTheirCredentials, EnricherAutoConfigurationTest.bindsPipelineWithDefaults, EnricherAutoConfigurationTest.createsTopicsWhenAsked, +15 more
+    G2    1 x L1877   java.lang.AssertionError: Expecting throwable message: "unknown PII type 'pan,iban,email,phone'; use pan, iban, email or phone"
+              EnricherAutoConfigurationTest.exactlyOnceWithoutTransactionsFailsStartup
 
   excerpt: 800 of ~161,427 tokens (99.5% smaller), 4 block(s)
   [...]
 ```
 
-(Real output, run locally at commit `66d5b4d`; the excerpt is cut here.) Eighteen tests end
+(Real output, run locally at commit `fafe9c0`; the excerpt is cut here.) Eighteen tests end
 in the same root exception, so there is one thing to fix, not nineteen; the nineteenth
 asserts on that message, so it is listed apart. The excerpt already contained the message
 (at L3567, under another test); what it could not say is that 18 of the 19 failures come
@@ -223,6 +224,35 @@ messages, which must match exactly: two different `expected 3 but was 4` failure
 problems. The groups are in the JSON brief (`failures`), the Markdown job summary, the
 annotation and the MCP `list_failures` tool
 ([ADR 0009](docs/adr/0009-group-failing-tests-by-cause-without-a-model.md)).
+
+**Which groups does the diagnosis explain?** With `--test-groups` (or
+`CI_PINPOINT_TEST_GROUPS=true`), a log with two or more failing tests also shows the model
+the four largest groups, ids `G1` to `G4`, each with its cause line, fenced as untrusted log
+text. The model answers which ids its root cause accounts for (an enum in the decoding
+schema; ids it invents are dropped), and the brief adds a line such as
+`explains    G1: 18 of 19 failing tests; not explained: G2 (1)`, in the text, the Markdown
+summary, the JSON (`diagnosis.coverage`), the annotation and `diagnose_run`. The cause lines
+it was shown may be cited, which matters when the excerpt missed them: in 15 of the 72
+LogChunks logs with failing tests the largest group's labelled cause line is outside the
+2,000-token excerpt. A group whose cause reads like an instruction to a model is listed
+with its count but its text is withheld. It is off by default
+([ADR 0010](docs/adr/0010-show-the-model-the-failing-test-groups.md)). Measured once with
+qwen2.5:3b on Ollama (CPU runner, 2,000-token budget, temperature 0, no cache; `eval`
+workflow [run 47827042450](https://github.com/xeeshan16/ci-pinpoint/actions/runs/47827042450),
+`scripts/groups_report.py`), diagnosing each log with 2+ failing tests with and without the
+groups:
+
+| logs with 2+ failing tests | cites a labelled line, without groups | with groups | only with | only without |
+|---|---|---|---|---|
+| LogChunks, 30 of 33 (the run hit its time limit) | 12 | 17 | 7 | 2 |
+| GitHub Actions fixtures (the log above) | 1 | 0 | 0 | 1 |
+
+A direction, not a proven gain: 7 against 2 changed logs is not significant on its own
+(two-sided sign test p ≈ 0.18), and on this README's own example the diagnosis with groups
+cited two verified lines but no labelled one. All 31 diagnoses with groups said which
+groups they explain: G1 in 26, more than one group in 17. Groups add a few hundred input
+tokens (429 on this log); a call took about 3 minutes on the CPU runner. It stays opt-in
+until a rerun covers every log and the regression on this example is understood.
 
 ### From a coding agent (MCP)
 
@@ -318,6 +348,7 @@ directory (or the file named by `CI_PINPOINT_CONFIG`). See [.env.example](.env.e
 | `CI_PINPOINT_TIMEOUT_S`, `CI_PINPOINT_MAX_RETRIES` | `120`, `3` | per-call timeout, retries with backoff |
 | `CI_PINPOINT_EMBEDDER`, `CI_PINPOINT_EMBED_MODEL` | `none` | block re-ranking: `ollama` (`nomic-embed-text`), `openai` (`text-embedding-3-small`), `openai-compatible` (+ `CI_PINPOINT_EMBED_BASE_URL`), `auto` |
 | `CI_PINPOINT_RERANK` | `false` | re-rank candidate blocks with the chat model before selection (`--rerank`) |
+| `CI_PINPOINT_TEST_GROUPS` | `false` | show the model the failing tests grouped by cause and report which groups the diagnosis explains (`--test-groups`) |
 | `CI_PINPOINT_REDACT` | `true` | redact secrets from the log before anything else (`--no-redact` turns it off) |
 | `CI_PINPOINT_CONCURRENCY` | `4` | failed jobs of one run diagnosed at once (`--concurrency`); local models serialise |
 | `CI_PINPOINT_CACHE_DIR` | `~/.cache/ci-pinpoint` | verified briefs and embeddings; `--no-cache` or `CI_PINPOINT_NO_CACHE=1` to bypass |

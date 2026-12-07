@@ -15,10 +15,14 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   logs against a hosted model with a cost cap, and report citation precision/recall
   with confidence intervals, against a model-level baseline (the same model given the
   `tail` of the log instead of the selected excerpt).
-- **Show the failing-test groups to the model.** The groups (below) are in the brief but not
-  in the prompt. Give the model the largest groups' cause lines so its diagnosis says which
-  group it explains, and diagnose each group separately when the causes differ; measure on
-  the 33 LogChunks logs with 2+ failing tests and the real-model fixtures before keeping it.
+- **Decide the default for failing-test groups.** Rerun `eval` with `groups` on all 33
+  LogChunks logs (the first run stopped at 30) and find out why the opening example cited
+  no labelled line with groups; turn `test_groups` on by default only if neither result
+  goes the other way.
+- **One diagnosis per failing-test group.** The model can now be told the groups and say
+  which it explains (below, opt-in). When it leaves groups out, diagnose those separately
+  (one call per group, capped), and decide from the `groups_report.py` numbers how often a
+  single diagnosis leaves groups unexplained before paying for the extra calls.
 - **A labelled set of failures with their diffs.** Diff-aware diagnosis (below) was built
   against six real failures from one Java project. Mine failed runs of public pull
   requests whose next commit fixed the build, across languages, label the fixed files, and
@@ -33,6 +37,13 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   clients that only speak it can connect (today the server relies on their fallback).
 
 ## Done since v0.1.0
+
+- **The failing-test groups in the prompt** (unreleased, opt-in with `--test-groups`): the
+  model sees the four largest groups with their cause lines (citable, fenced, instruction-like
+  causes withheld) and answers which it explains; the brief reports the coverage. With
+  qwen2.5:3b on 30 LogChunks logs with several failing tests, a labelled line was cited in
+  17 with groups against 12 without (7 gained, 2 lost), but the README's own example lost
+  it ([ADR 0010](adr/0010-show-the-model-the-failing-test-groups.md)).
 
 - **Failing tests grouped by cause** (unreleased): nine report formats, the root-cause line
   per test, groups by masked cause (assertions verbatim), in every output and the MCP

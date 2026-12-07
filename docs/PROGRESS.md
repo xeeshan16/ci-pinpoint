@@ -776,3 +776,51 @@ by URL path (a known limit of literal grouping).
 **Not done**: the model does not see the groups yet; that is the new top v0.2 roadmap item,
 to be measured on the 33 multi-failure LogChunks logs and the real-model fixtures.
 
+## Maintenance — 2026-12-07: the model sees the failing-test groups
+
+**Why.** CI was green on main in all three finished repositories and no README item was
+pending. The next v0.2 item that fits a day was the one yesterday's grouping left open: the
+groups were in the brief but not in the prompt, so a diagnosis of a 19-failure job could
+not say whether it covered all 19, and in 15 of 72 LogChunks logs the largest group's
+labelled cause line was outside the excerpt the model saw.
+
+**Built** (`fafe9c0`)
+- `diagnose/groups.py`: for logs with 2+ failing tests, the four largest groups (ids
+  `G1`–`G4`, counts, two test names, the cause line as `L<no>: text`) in a fenced
+  `<{fence}-tests>` block; instruction-like causes withheld; the shown cause lines are
+  added to the citable lines.
+- The schema gains `explains`, an enum of the listed ids, after the citations (after
+  `root_cause` with a diff, where citations stay last). Invented ids are dropped with a
+  warning; a reply without the field gets no coverage rather than "explains nothing".
+- `diagnosis.coverage` in JSON, an `explains` line in text and Markdown, a line in the
+  annotation; the failing-test listings and `list_failures` now label groups `G1`, `G2`.
+- Opt-in: `--test-groups` / `CI_PINPOINT_TEST_GROUPS`; the cache key changes only when on.
+  ADR 0010.
+- `scripts/groups_report.py` (resumable) and a `groups` option on the `eval` workflow.
+
+**Verified**
+- Locally: ruff, ruff format, mypy strict, 580 tests (18 new in `tests/test_groups.py`),
+  95% coverage. The tests cover the prompt block, withholding, defusing, the cap, the schema
+  order and output budget, citing a cause line the excerpt does not contain (and that the
+  same citation is rejected without groups), id checking, rendering and the flags.
+- In CI: green on all 8 jobs for `fafe9c0`
+  ([run 47825634366](https://github.com/xeeshan16/ci-pinpoint/actions/runs/47825634366)).
+
+**Measured** (qwen2.5:3b on Ollama, CPU runner, budget 2,000, temperature 0, no cache;
+[run 47827042450](https://github.com/xeeshan16/ci-pinpoint/actions/runs/47827042450), read
+from the job log because the run hit its 180-minute limit before writing the report)
+- LogChunks, 30 of the 33 logs with 2+ failing tests: a labelled line cited in 12 without
+  groups and 17 with. 7 gained it (awesome-go 560328897, lantern 525801901, retrofit
+  403602199, 482520685, 484944937, nginx-proxy 549357727, 561337553), 2 lost it (thefuck
+  540939093, nginx-proxy 565138602). Two-sided sign test p ≈ 0.18: a direction only.
+- The fixture with several failing tests (spring-config, the README's opening example):
+  cited a labelled line without groups, not with them (2 verified citations, 3 rejected).
+- With groups, all 31 answers named the groups they explain: G1 in 26, more than one group
+  in 17. Whether a claimed group is really explained is not checked.
+- About 3 minutes per model call; one repair in 62 calls.
+
+**Decision.** `test_groups` stays off by default. The gain on LogChunks is real in direction
+but small, and it went the wrong way on the one log the README is built around. The roadmap
+now starts with a complete rerun (the `eval` job allows 330 minutes with `groups`) and a look
+at that regression before the default changes.
+

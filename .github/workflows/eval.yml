@@ -40,7 +40,10 @@ permissions:
 jobs:
   logchunks:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    # The groups comparison makes two diagnoses per log with 2+ failing tests, about
+    # 3 minutes each with qwen2.5:3b on the CPU runner: 180 minutes stopped the first
+    # run 3 logs short of the end (docs/PROGRESS.md, 2026-12-07).
+    timeout-minutes: ${{ inputs.groups && 330 || 180 }}
     env:
       CI_PINPOINT_TIMEOUT_S: "900"
       CI_PINPOINT_MAX_RETRIES: "1"

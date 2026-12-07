@@ -7,6 +7,18 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- Which failing-test groups a diagnosis explains (opt-in: `--test-groups` or
+  `CI_PINPOINT_TEST_GROUPS=true`): for logs with two or more failing tests, the four largest
+  cause groups are shown to the model (fenced as log text, ids `G1` to `G4`, instruction-like
+  causes withheld) and it answers with an `explains` list, an enum in the decoding schema.
+  Unlisted ids are dropped with a warning. The brief reports `diagnosis.coverage` ("G1: 18 of
+  19 failing tests; not explained: G2 (1)") in text, Markdown, JSON, the annotation and the
+  MCP `diagnose_run` tool, and the cause lines shown may be cited even when the excerpt
+  missed them. See ADR 0010.
+- `scripts/groups_report.py` and an `eval` workflow option (`groups`): every LogChunks log
+  and fixture with two or more failing tests diagnosed with and without the groups by the
+  same model, compared on usable diagnoses, labelled citations, the largest group's cause
+  line and tokens. Resumable.
 - Failing tests grouped by cause: the brief lists the failing tests the log reports (Maven
   Surefire/Failsafe, Gradle, pytest, unittest, Go, Jest, Vitest, RSpec, Minitest), each with
   the line that states its cause (the last `Caused by:` of a Java chain, the exception a
@@ -57,6 +69,8 @@ All notable changes to this project are documented here. The format follows
   of being dropped as an unlisted change.
 
 ### Changed
+- The failing-test listings in text, Markdown and the MCP `list_failures` tool label the
+  groups `G1`, `G2`, ... (the ids a diagnosis refers to).
 - Prompt version `diagnose-v5` (`diagnose-v5+changes-v2` with a diff): the prompt states
   the field limits and asks for each step of the fix once. Cached v4 briefs are not reused.
 - The real-model reports (`scripts/fixture_report.py`, `changes_report.py`,
