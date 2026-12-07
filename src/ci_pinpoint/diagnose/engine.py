@@ -8,12 +8,14 @@ from collections.abc import Mapping
 
 from ci_pinpoint.changes.prompt import ChangesPrompt, resolve_culprit
 from ci_pinpoint.diagnose.citations import UNTRUSTED_REASON, verify_citations
+from ci_pinpoint.diagnose.groups import GroupsPrompt, resolve_coverage
 from ci_pinpoint.diagnose.parse import DiagnosisParseError, parse_diagnosis, salvage_diagnosis
 from ci_pinpoint.diagnose.prompt import (
     CHANGES_SCHEMA,
     DIAGNOSIS_SCHEMA,
     build_messages,
     repair_message,
+    with_groups,
 )
 from ci_pinpoint.diagnose.runaway import describe, find_runaway
 from ci_pinpoint.injection import INJECTED_CONFIDENCE_CAP, check_output, flag_lines
@@ -54,6 +56,7 @@ def _result(
     shown: set[int],
     flagged: set[int],
     changes: ChangesPrompt | None,
+    groups: GroupsPrompt | None,
     cut_off: bool,
     model: str,
     provider: str,
@@ -79,6 +82,10 @@ def _result(
     if changes is not None:
         culprit, more = _culprit(diagnosis.culprit, changes)
         warnings += more
+    coverage = None
+    if groups is not None:
+        coverage, more = resolve_coverage(diagnosis.explains, groups)
+        warnings += more
     if warnings:
         log.warning("diagnosis warnings", extra={"warnings": warnings})
     return DiagnosisResult(
@@ -92,6 +99,7 @@ def _result(
         latency_s=latency_s,
         warnings=warnings,
         culprit=culprit,
+        coverage=coverage,
     )
 
 
@@ -136,6 +144,7 @@ def diagnose(
     max_output_tokens: int = 1024,
     repair_attempts: int = 1,
     changes: ChangesPrompt | None = None,
+    groups: GroupsPrompt | None = None,
 ) -> DiagnosisResult:
     flagged = flag_lines(line for block in excerpt.blocks for line in block.lines)
     if flagged:
@@ -150,12 +159,17 @@ def diagnose(
         failed_steps=failed_steps or [],
         flagged=flagged,
         changes=changes.text if changes and changes.ids else None,
+        groups=groups.text if groups else None,
     )
     with_changes = bool(changes and changes.ids)
+    schema = CHANGES_SCHEMA if with_changes else DIAGNOSIS_SCHEMA
+    if groups is not None:
+        schema = with_groups(schema, list(groups.ids))
     usage = TokenUsage()
     started = time.perf_counter()
     lines = log_.by_number()
-    shown = excerpt.line_numbers()
+    # Cause lines shown with the failing-test groups are evidence the model saw.
+    shown = excerpt.line_numbers() | set(groups.lines if groups else ())
     last_error = ""
     model_name = chat.model
     for attempt in range(1, repair_attempts + 2):
@@ -164,7 +178,7 @@ def diagnose(
             max_tokens=max_output_tokens,
             temperature=0.0,
             json_mode=True,
-            json_schema=CHANGES_SCHEMA if with_changes else DIAGNOSIS_SCHEMA,
+            json_schema=schema,
         )
         usage = usage + completion.usage
         model_name = completion.model
@@ -201,6 +215,7 @@ def diagnose(
                     shown=shown,
                     flagged=flagged,
                     changes=changes if with_changes else None,
+                    groups=groups,
                     cut_off=cut_off,
                     model=model_name,
                     provider=chat.provider,

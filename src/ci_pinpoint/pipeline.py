@@ -12,6 +12,7 @@ from ci_pinpoint.changes import Changes, rank_suspects
 from ci_pinpoint.changes.prompt import render_changes
 from ci_pinpoint.config import Settings
 from ci_pinpoint.diagnose import DiagnosisFailedError, diagnose
+from ci_pinpoint.diagnose.groups import GROUPS_PROMPT_VERSION, groups_prompt
 from ci_pinpoint.diagnose.prompt import CHANGES_PROMPT_VERSION, PROMPT_VERSION
 from ci_pinpoint.failures import failure_report
 from ci_pinpoint.heuristics import build_excerpt
@@ -77,6 +78,11 @@ def _cache_key(
         # Same log, different diff: a different question. Kept out of the key
         # without a diff so existing cache entries stay valid.
         parts = {"diff": changes.digest, "changes_prompt": CHANGES_PROMPT_VERSION}
+    if settings.test_groups:
+        # Groups are shown only for logs with two or more failing tests, but the
+        # key cannot know that before the log is read. With the setting off the
+        # key is the one entries were stored under before groups existed.
+        parts["groups_prompt"] = GROUPS_PROMPT_VERSION
     return brief_key(
         raw.text,
         {
@@ -204,6 +210,11 @@ def explain(
                 max_output_tokens=settings.max_output_tokens,
                 repair_attempts=settings.repair_attempts,
                 changes=render_changes(report, changes) if report and changes else None,
+                groups=(
+                    groups_prompt(failures, normalized.by_number())
+                    if settings.test_groups
+                    else None
+                ),
             )
         except (ProviderError, DiagnosisFailedError) as exc:
             brief = brief.model_copy(update={"error": str(exc)})

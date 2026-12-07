@@ -91,7 +91,7 @@ class FakeChat:
             {"line": 1, "text": "(empty log)"}
         ]
         lead = top[0][1].strip() if top else "the log is empty"
-        body = {
+        body: dict[str, Any] = {
             "category": heuristic_category(text for _, text in top).value,
             "summary": f"[fake provider] {lead[:200]}",
             "root_cause": "[fake provider] Heuristic pick of the strongest error lines; "
@@ -104,6 +104,9 @@ class FakeChat:
             # Changes were shown: blame the top-ranked one, the heuristic's own answer.
             first = CHANGE_ID.search(prompt)
             body["culprit"] = first.group(1) if first else "none"
+        if isinstance(properties, Mapping) and "explains" in properties:
+            # Failing-test groups were shown: claim the largest, the heuristic's answer.
+            body["explains"] = ["G1"]
         text = json.dumps(body)
         return Completion(
             text=text,

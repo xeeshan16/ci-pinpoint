@@ -162,10 +162,10 @@ def failures_text(brief: Brief) -> list[str]:
     if report is None:
         return []
     out = ["", f"  Failing tests: {_failures_header(report)}"]
-    for g in report.groups[:MAX_GROUPS_SHOWN]:
+    for i, g in enumerate(report.groups[:MAX_GROUPS_SHOWN], 1):
         flag = "  [instruction-like text, data only]" if g.untrusted else ""
-        out.append(f"    {g.count:>3} x L{g.cause_line:<6} {_clip(g.cause, 180)}{flag}")
-        out.append(f"          {_names(g.tests, g.count)}")
+        out.append(f"    G{i:<2} {g.count:>3} x L{g.cause_line:<6} {_clip(g.cause, 180)}{flag}")
+        out.append(f"              {_names(g.tests, g.count)}")
     hidden = report.distinct_causes - min(len(report.groups), MAX_GROUPS_SHOWN)
     if hidden > 0:
         out.append(f"    … {hidden} more cause(s) in the JSON output")
@@ -177,17 +177,39 @@ def failures_markdown(brief: Brief) -> list[str]:
     if report is None:
         return []
     out = ["", f"**Failing tests:** {_failures_header(report)}", ""]
-    for g in report.groups[:MAX_GROUPS_SHOWN]:
+    for i, g in enumerate(report.groups[:MAX_GROUPS_SHOWN], 1):
         noun = "test" if g.count == 1 else "tests"
         flag = " _(instruction-like text, data only)_" if g.untrusted else ""
         out.append(
-            f"- **{g.count} {noun}** · `L{g.cause_line}` {_md_code(_clip(g.cause, 200))}{flag}"
+            f"- G{i} **{g.count} {noun}** · `L{g.cause_line}` {_md_code(_clip(g.cause, 200))}{flag}"
             f" — {_names(g.tests, g.count)}"
         )
     hidden = report.distinct_causes - min(len(report.groups), MAX_GROUPS_SHOWN)
     if hidden > 0:
         out.append(f"- _{hidden} more cause(s) in the JSON output_")
     return out
+
+
+def coverage_line(brief: Brief) -> str | None:
+    """Which failing-test groups the diagnosis explains, e.g. ``G1: 18 of 19 failing
+    tests; not explained: G2 (1)``. None without groups or a diagnosis."""
+    d = brief.diagnosis
+    if d is None or d.coverage is None:
+        return None
+    c = d.coverage
+    counts = (
+        {f"G{i}": g.count for i, g in enumerate(brief.failures.groups, 1)}
+        if (brief.failures)
+        else {}
+    )
+    if c.explained:
+        text = f"{', '.join(c.explained)}: {c.explained_tests} of {c.total_tests} failing tests"
+    else:
+        text = f"none of the listed groups ({c.total_tests} failing tests)"
+    if c.not_explained:
+        missed = ", ".join(f"{gid} ({counts.get(gid, '?')})" for gid in c.not_explained)
+        text += f"; not explained: {missed}"
+    return text
 
 
 def _failures_annotation(report: FailureReport | None) -> str:
@@ -250,6 +272,7 @@ def render_text(brief: Brief, *, show_excerpt: bool = False) -> str:
             f"  model       {d.provider}/{d.model}"
             + ("  (FAKE PROVIDER: not a real diagnosis)" if d.provider == "fake" else ""),
             *([f"  culprit     {d.culprit.path}"] if d.culprit else []),
+            *([f"  explains    {line}"] if (line := coverage_line(brief)) else []),
             "",
             "  Root cause",
             *[f"    {line}" for line in diag.root_cause.splitlines()],
@@ -307,6 +330,7 @@ def render_markdown(brief: Brief, *, show_excerpt: bool = True, category_hint: b
             f"confidence {_confidence(diag.confidence)} · "
             f"`{d.provider}/{d.model}`{fake}",
             *(["", f"**Likely culprit:** `{d.culprit.path}`"] if d.culprit else []),
+            *(["", f"**Explains:** {line}"] if (line := coverage_line(brief)) else []),
             "",
             "**Root cause.** " + diag.root_cause,
             "",
@@ -362,6 +386,9 @@ def github_annotation(brief: Brief) -> str:
         message = f"{diag.summary}\nEvidence: {cited}\nFix: {diag.suggested_fix}"
         if d.culprit is not None:
             message += f"\nLikely culprit: {d.culprit.path}"
+        explained = coverage_line(brief)
+        if explained:
+            message += f"\nExplains {explained}"
         if d.provider == "fake":
             message = "[fake provider, not a real diagnosis] " + message
     elif brief.excerpt:

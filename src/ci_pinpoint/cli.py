@@ -96,6 +96,13 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="don't redact secrets (tokens, keys, passwords) from the log before using it",
     )
+    ex.add_argument(
+        "--test-groups",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="show the model the failing tests grouped by cause (when the log reports two "
+        "or more) and report which groups the diagnosis explains",
+    )
     ex.add_argument("--show-excerpt", action="store_true", help="print the selected lines too")
     ex.add_argument(
         "--summary-file",
@@ -198,6 +205,7 @@ def run(
                 "embedder": args.embedder,
                 "embed_model": args.embed_model,
                 "redact": False if args.no_redact else None,
+                "test_groups": args.test_groups,
                 "rerank": args.rerank,
                 "concurrency": args.concurrency,
             },

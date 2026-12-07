@@ -5,7 +5,7 @@ Config file: ``.ci-pinpoint.toml`` in the working directory, or the path in
 ``CI_PINPOINT_`` prefix, lower-cased (``provider``, ``model``, ``base_url``,
 ``budget_tokens``, ``timeout_s``, ``max_retries``, ``max_output_tokens``,
 ``repair_attempts``, ``embedder``, ``embed_model``, ``rerank``, ``redact``,
-``cache_dir``, ``concurrency``).
+``cache_dir``, ``concurrency``, ``test_groups``).
 """
 
 from __future__ import annotations
@@ -53,6 +53,10 @@ class Settings:
     # Failed jobs of one run are diagnosed concurrently up to this many at a time.
     # Local models (Ollama) serialise anyway, so this mainly helps hosted providers.
     concurrency: int = 4
+    # Show the model the failing tests grouped by cause (two or more failing tests
+    # only) and ask which groups its diagnosis explains. Off until a real-model run
+    # on LogChunks shows it does not hurt the diagnosis (ADR 0010).
+    test_groups: bool = False
     github_api_url: str = "https://api.github.com"
 
     def validate(self) -> Settings:
@@ -92,6 +96,7 @@ _ENV_KEYS = {
     "redact": "CI_PINPOINT_REDACT",
     "cache_dir": "CI_PINPOINT_CACHE_DIR",
     "concurrency": "CI_PINPOINT_CONCURRENCY",
+    "test_groups": "CI_PINPOINT_TEST_GROUPS",
     "github_api_url": "GITHUB_API_URL",
 }
 

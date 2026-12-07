@@ -161,6 +161,14 @@ def _normalise(data: dict[str, Any]) -> dict[str, Any]:
         out["culprit"] = text if isinstance(text, str) else str(culprit)
     if isinstance(out.get("culprit"), str):
         out["culprit"] = out["culprit"][:200]
+    explains = out.get("explains")
+    if isinstance(explains, str):
+        # "G1, G2" or "G1" instead of a list; ids are checked against the list later.
+        out["explains"] = [part.strip() for part in re.split(r"[,;\s]+", explains) if part.strip()]
+    elif isinstance(explains, list):
+        out["explains"] = [str(item)[:20] for item in explains[:20]]
+    elif explains is not None:
+        out["explains"] = None
     if isinstance(out.get("summary"), str) and len(out["summary"]) > 300:
         out["summary"] = out["summary"][:297] + "..."
     return out

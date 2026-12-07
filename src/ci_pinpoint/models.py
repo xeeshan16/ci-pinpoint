@@ -145,6 +145,11 @@ class Diagnosis(BaseModel):
         description="Only when changes were shown: the id (C1, C2, ...) of the change that "
         "most likely broke the build, or 'none'.",
     )
+    explains: list[str] | None = Field(
+        default=None,
+        description="Only when failing-test groups were shown: the ids (G1, G2, ...) of the "
+        "groups the root cause accounts for.",
+    )
 
 
 class CitationStatus(StrEnum):
@@ -291,6 +296,21 @@ class Culprit(BaseModel):
     path: str
 
 
+class GroupCoverage(BaseModel):
+    """Which failing-test groups the diagnosis says it explains, checked against the list."""
+
+    explained: list[str] = Field(
+        description="Ids of the groups the model said its root cause accounts for (G1 is the "
+        "largest group of ``Brief.failures``, G2 the next, ...)."
+    )
+    not_explained: list[str] = Field(
+        description="Ids of the groups shown to the model that it did not claim: causes the "
+        "diagnosis does not cover, to look at separately."
+    )
+    explained_tests: int
+    total_tests: int
+
+
 class DiagnosisResult(BaseModel):
     diagnosis: Diagnosis
     citations: list[VerifiedCitation]
@@ -309,6 +329,11 @@ class DiagnosisResult(BaseModel):
         default=None,
         description="The changed file the model blamed, when changes were given and it named "
         "one of the listed suspects. Answers outside the list are dropped.",
+    )
+    coverage: GroupCoverage | None = Field(
+        default=None,
+        description="When the log reports two or more failing tests: which groups of them "
+        "the diagnosis explains. Ids the model invented are dropped.",
     )
 
     @computed_field  # type: ignore[prop-decorator]

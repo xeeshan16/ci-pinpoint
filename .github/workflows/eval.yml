@@ -29,6 +29,10 @@ on:
       model:
         description: Ollama chat model for diagnosis and re-ranking
         default: qwen2.5:3b
+      groups:
+        description: diagnose every log with 2+ failing tests with and without the failing-test groups in the prompt (scripts/groups_report.py)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,7 +55,7 @@ jobs:
           path: .data/logchunks
           key: logchunks-3632351-v1
       - name: install and start Ollama
-        if: inputs.embedder == 'ollama' || inputs.diagnose != '0' || inputs.rerank
+        if: inputs.embedder == 'ollama' || inputs.diagnose != '0' || inputs.rerank || inputs.groups
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
           if ! curl -sf http://localhost:11434/api/tags > /dev/null; then
@@ -59,7 +63,7 @@ jobs:
           fi
           for i in $(seq 1 60); do curl -sf http://localhost:11434/api/tags > /dev/null && break; sleep 1; done
           if [ "${{ inputs.embedder }}" = "ollama" ]; then ollama pull "${{ inputs.embed_model }}"; fi
-          if [ "${{ inputs.diagnose }}" != "0" ] || [ "${{ inputs.rerank }}" = "true" ]; then
+          if [ "${{ inputs.diagnose }}" != "0" ] || [ "${{ inputs.rerank }}" = "true" ] || [ "${{ inputs.groups }}" = "true" ]; then
             ollama pull "${{ inputs.model }}"
           fi
       - name: evaluate
@@ -76,6 +80,12 @@ jobs:
           if [ "${{ inputs.sample }}" != "0" ]; then args+=(--sample "${{ inputs.sample }}"); fi
           uv run ci-pinpoint eval "${args[@]}"
           cat reports/eval/eval.md >> "$GITHUB_STEP_SUMMARY"
+      - name: failing-test groups in the prompt, with vs without
+        if: inputs.groups
+        run: |
+          uv run python scripts/groups_report.py --data .data/logchunks \
+            --provider ollama --model "${{ inputs.model }}" --out reports/groups
+          cat reports/groups/groups.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

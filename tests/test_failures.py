@@ -589,7 +589,7 @@ def test_brief_renders_failures_everywhere() -> None:
     assert "+15 more" in out
     md = render_markdown(brief)
     assert "**Failing tests:** 19, 2 distinct causes (surefire)" in md
-    assert "- **18 tests** · `L715`" in md
+    assert "- G1 **18 tests** · `L715`" in md
     assert "Failing tests: 19, 2 distinct causes (surefire); largest: 18 x L715" in (
         github_annotation(brief).replace("%0A", "\n")
     )
