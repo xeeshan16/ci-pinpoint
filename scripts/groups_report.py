@@ -41,6 +41,7 @@ from typing import Any
 
 from ci_pinpoint.config import Settings, load_settings
 from ci_pinpoint.evaluation.dataset import Case, load_logchunks, load_manifest
+from ci_pinpoint.heuristics import STACK_FRAME
 from ci_pinpoint.logging_setup import configure
 from ci_pinpoint.models import Brief, RawLog
 from ci_pinpoint.pipeline import explain
@@ -83,6 +84,9 @@ def _arm(case: Case, text: str, settings: Settings, chat: ChatModel) -> dict[str
         "verified": bool(d and d.verified),
         "cited": cited,
         "cited_label": any(no in case.label_lines for no in cited),
+        # Every verified citation a stack frame: the model pointed at where, not what.
+        "frames_only": bool(d and d.citations)
+        and all(STACK_FRAME.match(c.text) for c in (d.citations if d else [])),
         "cited_top_cause": top.cause_line in cited or top.cause.strip() in cited_text,
         "top_cause_in_excerpt": top.cause_line in by_no,
         "input_tokens": brief.accounting.input_tokens if brief.accounting else 0,
@@ -159,7 +163,7 @@ def _measure(
 
 
 def _count(rows: list[dict[str, Any]], arm: str, key: str) -> int:
-    return sum(bool(r[arm][key]) for r in rows)
+    return sum(bool(r[arm].get(key)) for r in rows)
 
 
 def _summary(name: str, rows: list[dict[str, Any]]) -> list[str]:
@@ -175,6 +179,7 @@ def _summary(name: str, rows: list[dict[str, Any]]) -> list[str]:
         ("verified", "usable diagnosis (a citation verified)"),
         ("cited_label", "cites a labelled line"),
         ("cited_top_cause", "cites the largest group's cause line"),
+        ("frames_only", "cites only stack frames"),
     ):
         out.append(
             f"| {label} | {_count(rows, 'without', key)}/{n} | {_count(rows, 'with', key)}/{n} |"
