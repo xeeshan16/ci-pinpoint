@@ -14,6 +14,12 @@ and, with the groups, which groups the model said its diagnosis explains. The
 pairs where only one arm cites a labelled line are listed, so a difference can be
 read case by case rather than as a rate on a few dozen logs.
 
+Each arm's citations (verified and rejected, with the reason) and its summary and
+category are kept in the JSON and printed to stderr as the run goes, so a CI job
+log is enough to read why one arm lost a labelled line (the runner's artifacts
+are not always reachable, and a run cut off by its time limit never uploads them).
+``--only`` limits the run to logs whose id contains a given text, to rerun one case.
+
     uv run python scripts/groups_report.py --data .data/logchunks \\
         --provider ollama --model qwen2.5:3b --out reports/groups
 
@@ -43,6 +49,21 @@ from ci_pinpoint.providers.base import ChatModel
 
 ROOT = Path(__file__).resolve().parent.parent
 ARMS = ("without", "with")
+TEXT_CHARS = 160  # of each cited line kept in the report
+
+
+def _arm_lines(arm: str, row: dict[str, Any], labels: frozenset[int]) -> list[str]:
+    """What one arm answered, for the job log: one line per citation."""
+    head = f"  {arm}: {row.get('category')} | {row.get('summary') or row.get('error')}"
+    out = [head]
+    for c in row.get("citations", []):
+        mark = "labelled" if c["line"] in labels else "not labelled"
+        out.append(f"    cited L{c['line']} ({c['status']}, {mark}): {c['text']}")
+    for c in row.get("rejected", []):
+        out.append(f"    rejected L{c['line']} ({c['reason']}): {c['text']}")
+    if "explains" in row:
+        out.append(f"    explains: {row['explains']}")
+    return out
 
 
 def _arm(case: Case, text: str, settings: Settings, chat: ChatModel) -> dict[str, Any]:
@@ -68,6 +89,15 @@ def _arm(case: Case, text: str, settings: Settings, chat: ChatModel) -> dict[str
         "output_tokens": brief.accounting.output_tokens if brief.accounting else 0,
         "attempts": d.attempts if d else None,
         "summary": d.diagnosis.summary if d else None,
+        "category": str(d.diagnosis.category) if d else None,
+        "citations": [
+            {"line": c.line, "status": str(c.status), "text": c.text[:TEXT_CHARS]}
+            for c in (d.citations if d else [])
+        ],
+        "rejected": [
+            {"line": c.line, "reason": c.reason, "text": c.text[:TEXT_CHARS]}
+            for c in (d.rejected_citations if d else [])
+        ],
         "warnings": d.warnings if d else [],
     }
     if d is not None and d.coverage is not None:
@@ -79,7 +109,13 @@ def _arm(case: Case, text: str, settings: Settings, chat: ChatModel) -> dict[str
 
 
 def _measure(
-    name: str, cases: tuple[Case, ...], settings: Settings, chat: ChatModel, out: Path
+    name: str,
+    cases: tuple[Case, ...],
+    settings: Settings,
+    chat: ChatModel,
+    out: Path,
+    *,
+    only: str | None = None,
 ) -> list[dict[str, Any]]:
     path = out / f"{name}.json"
     done: dict[str, dict[str, Any]] = {}
@@ -87,6 +123,8 @@ def _measure(
         done = {str(r["id"]): r for r in json.loads(path.read_text())}
     rows: list[dict[str, Any]] = []
     for case in cases:
+        if only and only not in case.id:
+            continue
         text = case.text()
         brief = explain(RawLog(text=text, source=case.id), settings, None)
         report = brief.failures
@@ -114,6 +152,8 @@ def _measure(
             file=sys.stderr,
             flush=True,
         )
+        for arm in ARMS:
+            print("\n".join(_arm_lines(arm, row[arm], case.label_lines)), file=sys.stderr)
     path.write_text(json.dumps(rows, indent=2))
     return rows
 
@@ -193,6 +233,7 @@ def main() -> int:
     parser.add_argument("--provider")
     parser.add_argument("--model")
     parser.add_argument("--out", type=Path, default=ROOT / "reports" / "groups")
+    parser.add_argument("--only", help="measure only logs whose id contains this text")
     args = parser.parse_args()
     configure(1, os.environ)
     settings = load_settings(
@@ -211,7 +252,7 @@ def main() -> int:
         "",
     ]
     for name, cases in datasets.items():
-        rows = _measure(name, cases, settings, chat, args.out)
+        rows = _measure(name, cases, settings, chat, args.out, only=args.only)
         title = "GitHub Actions fixtures" if name == "fixtures" else "LogChunks (all aligned logs)"
         lines += [*_summary(title, rows), ""]
         (args.out / "groups.md").write_text("\n".join(lines) + "\n")
