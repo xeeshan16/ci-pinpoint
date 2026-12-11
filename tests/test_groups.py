@@ -123,6 +123,16 @@ def test_groups_are_listed_largest_first_with_their_cause_line() -> None:
     assert len(prompt.lines) == 2
 
 
+def test_jvm_test_names_keep_the_class_and_method() -> None:
+    """Surefire names are fully qualified: clipping them to 80 characters showed the
+    package path and cut the method name off (groups-v1)."""
+    prompt = _prompt(_spring_text())
+    g1 = prompt.text.splitlines()[1]
+    assert g1.startswith("G1: 18 failing tests (EnricherAutoConfigurationTest.")
+    assert "io.github" not in prompt.text
+    assert "…" not in g1
+
+
 def test_nothing_to_group_with_fewer_than_two_failing_tests() -> None:
     assert groups_prompt(None, {}) is None
     one = PYTEST.replace("FAILED tests/test_db.py::TestDb::test_connect", "PASSED x")

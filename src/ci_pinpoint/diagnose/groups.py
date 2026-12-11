@@ -23,11 +23,14 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
+from ci_pinpoint.failures import short_test_name
 from ci_pinpoint.injection import defuse, instruction_like
 from ci_pinpoint.models import FailureReport, GroupCoverage, LogLine
 from ci_pinpoint.tokens import clip_line
 
-GROUPS_PROMPT_VERSION = "groups-v1"
+# v2: JVM test names shortened to Class.method (v1 clipped the package path to
+# 80 characters, which cut off the method name of every Surefire test).
+GROUPS_PROMPT_VERSION = "groups-v2"
 MIN_TESTS = 2  # one failing test has nothing to group
 MAX_GROUPS_SHOWN = 4
 CAUSE_CHARS = 200
@@ -48,7 +51,9 @@ class GroupsPrompt:
 
 
 def _short(name: str) -> str:
-    """``tests/test_x.py::TestA::test_b`` -> ``TestA::test_b``; long names clipped."""
+    """``tests/test_x.py::TestA::test_b`` -> ``TestA::test_b``,
+    ``com.example.CalcTest.divides`` -> ``CalcTest.divides``; long names clipped."""
+    name = short_test_name(name)
     for sep in ("::", " > ", "/"):
         if sep in name:
             parts = name.split(sep)

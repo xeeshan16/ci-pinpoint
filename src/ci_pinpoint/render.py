@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
+from ci_pinpoint.failures import short_test_name
 from ci_pinpoint.heuristics import score_text
 from ci_pinpoint.models import Accounting, Brief, ChangeReport, CitationStatus, FailureReport
 
@@ -131,16 +132,6 @@ def changes_markdown(brief: Brief) -> list[str]:
         out += [f"  - `L{e.line}` {_clip(e.reason, 160)}" for e in s.evidence[:2]]
     out += [f"- _{line}_" for line in _changes_footer(report)]
     return out
-
-
-def short_test_name(name: str) -> str:
-    """``Class.method`` for a fully qualified JVM test name; other names unchanged."""
-    if "::" in name or "/" in name or " > " in name:
-        return name
-    parts = name.split(".")
-    if len(parts) > 2 and parts[-2][:1].isupper():
-        return ".".join(parts[-2:])
-    return name
 
 
 def _failures_header(report: FailureReport) -> str:

@@ -9,11 +9,11 @@ import textwrap
 import pytest
 
 from ci_pinpoint.config import Settings
-from ci_pinpoint.failures import extract_failures, failure_report, signature
+from ci_pinpoint.failures import extract_failures, failure_report, short_test_name, signature
 from ci_pinpoint.models import RawLog
 from ci_pinpoint.normalize import normalize
 from ci_pinpoint.pipeline import explain
-from ci_pinpoint.render import github_annotation, render_markdown, render_text, short_test_name
+from ci_pinpoint.render import github_annotation, render_markdown, render_text
 from tests.conftest import real_cases
 
 

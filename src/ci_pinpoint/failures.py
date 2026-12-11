@@ -495,6 +495,16 @@ def extract_failures(log: NormalizedLog) -> list[FailedTest]:
     return out
 
 
+def short_test_name(name: str) -> str:
+    """``Class.method`` for a fully qualified JVM test name; other names unchanged."""
+    if "::" in name or "/" in name or " > " in name:
+        return name
+    parts = name.split(".")
+    if len(parts) > 2 and parts[-2][:1].isupper():
+        return ".".join(parts[-2:])
+    return name
+
+
 def signature(cause: str) -> str:
     """What two causes must share to be grouped: the masked text, or the exact
     text for assertion messages."""

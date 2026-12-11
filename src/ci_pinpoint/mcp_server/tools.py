@@ -32,7 +32,7 @@ import httpx
 
 from ci_pinpoint.changes import Changes, DiffError, git_diff
 from ci_pinpoint.config import ConfigError, Settings
-from ci_pinpoint.failures import failure_report
+from ci_pinpoint.failures import failure_report, short_test_name
 from ci_pinpoint.ingest import GitHubError, GitLabError, SourceError, load_sources
 from ci_pinpoint.injection import instruction_like
 from ci_pinpoint.mcp_server.protocol import InvalidParamsError, Progress, Tool, ToolResult
@@ -40,7 +40,7 @@ from ci_pinpoint.models import LineKind, LogLine, NormalizedLog, RawLog
 from ci_pinpoint.normalize import normalize
 from ci_pinpoint.pipeline import explain
 from ci_pinpoint.redact import redact_log
-from ci_pinpoint.render import excerpt_lines, render_markdown, short_test_name
+from ci_pinpoint.render import excerpt_lines, render_markdown
 from ci_pinpoint.runtime import Runtime
 
 MAX_LINE_CHARS = 400
