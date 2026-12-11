@@ -49,6 +49,10 @@ All notable changes to this project are documented here. The format follows
   model's pick on them (run in CI without a model and in the real-model workflow).
 
 ### Fixed
+- The failing-test groups prompt showed fully qualified JVM test names clipped to 80
+  characters, which cut off the method name of every Surefire test; it now shows
+  `Class.method`, like the terminal and Markdown output (groups prompt version `groups-v2`,
+  so cached diagnoses made with the old block are not reused).
 - Small local models no longer run away until the output-token limit on a loop or a long
   list of pasted lines. The structured-output schema bounds every free-text field and
   allows 1 to 5 citations; Ollama, vLLM and llama.cpp compile those limits into the
@@ -69,6 +73,11 @@ All notable changes to this project are documented here. The format follows
   of being dropped as an unlisted change.
 
 ### Changed
+- `scripts/groups_report.py` records each arm's verified and rejected citations (with the
+  reason), summary and category, prints them to the job log as it goes, and counts
+  diagnoses whose citations are all stack frames; `--only` reruns one case. The `eval`
+  workflow takes `groups_scope` (`fixtures` runs the comparison in minutes) and
+  `groups_only`.
 - The failing-test listings in text, Markdown and the MCP `list_failures` tool label the
   groups `G1`, `G2`, ... (the ids a diagnosis refers to).
 - Prompt version `diagnose-v5` (`diagnose-v5+changes-v2` with a diff): the prompt states

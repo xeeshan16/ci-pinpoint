@@ -251,8 +251,19 @@ A direction, not a proven gain: 7 against 2 changed logs is not significant on i
 (two-sided sign test p ≈ 0.18), and on this README's own example the diagnosis with groups
 cited two verified lines but no labelled one. All 31 diagnoses with groups said which
 groups they explain: G1 in 26, more than one group in 17. Groups add a few hundred input
-tokens (429 on this log); a call took about 3 minutes on the CPU runner. It stays opt-in
-until a rerun covers every log and the regression on this example is understood.
+tokens (429 on this log); a call took about 3 minutes on the CPU runner.
+
+Rerun on this example on 2026-12-11 with the test names fixed (`groups-v2`: the first run
+showed the model `io.github…EnricherAutoConfigurationTest.hostedProvide…` instead of
+`EnricherAutoConfigurationTest.hostedProvidersNeedTheirCredentials`; [run
+48788105524](https://github.com/xeeshan16/ci-pinpoint/actions/runs/48788105524), same model and
+settings), and this time with every citation recorded: without groups the model cited the
+`IllegalStateException … unknown PII type` line (labelled) and three stack frames below it;
+with groups it cited only stack frames (`PipelineRegistry.from`, `PiiDetectors.named`, and
+one more), all verified, so the brief was usable but showed where the exception was thrown,
+not what it said, and named the category `compile` (without groups: `other`; the right
+answer is `configuration`). One log at temperature 0 is one sample, so the report now counts
+frame-only diagnoses in both arms. It stays opt-in until the rerun over every log is read.
 
 ### From a coding agent (MCP)
 

@@ -824,3 +824,50 @@ but small, and it went the wrong way on the one log the README is built around. 
 now starts with a complete rerun (the `eval` job allows 330 minutes with `groups`) and a look
 at that regression before the default changes.
 
+## Maintenance — 2026-12-11: why the README example lost its labelled line with groups
+
+**Why.** CI was green on main in all three finished repositories. The top v0.2 item is the
+default for failing-test groups, and the 2026-12-07 run left one question open: with the
+groups shown, the README's own example (19 failing tests) cited no labelled line, and
+nothing recorded what it cited instead. The run had hit its time limit, so no report was
+uploaded, and this workspace cannot download Actions artifacts anyway.
+
+**Found.** Dumping the prompt locally showed a bug in the groups block: test names were
+clipped to 80 characters, and a Surefire name is fully qualified, so the model read
+`io.github.xeeshan16.enricher.spring.EnricherAutoConfigurationTest.hostedProvide…` for
+every test, never the method name.
+
+**Built**
+- `09bf24f`: the groups block shows JVM names as `Class.method`, with
+  the helper the terminal and Markdown output already used (moved to `failures.py`);
+  groups prompt version `groups-v2`. Test on the real 19-failure log.
+- `64f5311`, `990d427`: `scripts/groups_report.py` keeps each arm's verified and rejected citations (with the
+  reason), summary and category in the JSON and prints them to the job log; `--only` for
+  one case; a frame-only count per arm. `eval` workflow inputs `groups_scope` (fixtures
+  only: minutes) and `groups_only`, passed through environment variables.
+
+**Measured** (qwen2.5:3b on Ollama, CPU runner, budget 2,000, temperature 0, no cache;
+[eval run 48788105524](https://github.com/xeeshan16/ci-pinpoint/actions/runs/48788105524),
+fixtures only, read from the job log)
+- spring-config, without groups: category `other`; cited L2581 `IllegalStateException …
+  unknown PII type` (verified, labelled) and three stack frames below it (relocated: right
+  text, wrong numbers); one AssertJ line rejected as ambiguous.
+- With groups (`groups-v2`): category `compile`; cited three stack frames only
+  (`EnricherAutoConfiguration.enricherPipelineRegistry`, `PipelineRegistry.from`,
+  `PiiDetectors.named`), all relocated; explains G1 and G2. Usable by our definition, but it
+  shows where the exception was thrown, not the message. Both categories are wrong
+  (`configuration` is right).
+- The name fix alone did not bring the labelled line back on this log. One log at
+  temperature 0 is one sample, so the decision waits for the full rerun:
+  [eval run 48791347497](https://github.com/xeeshan16/ci-pinpoint/actions/runs/48791347497)
+  (all 33 LogChunks logs plus the fixtures, `groups-v2`, about 3.5 hours), dispatched
+  today and not read yet.
+
+**Verified**
+- Locally: ruff, ruff format, mypy strict, 581 tests (1 new).
+- In CI: green on all 8 jobs for `64f5311` ([run 48787050301](https://github.com/xeeshan16/ci-pinpoint/actions/runs/48787050301), which includes `09bf24f`) and `990d427` ([run 48789897831](https://github.com/xeeshan16/ci-pinpoint/actions/runs/48789897831)).
+
+**Not done**: the default is unchanged (off). The ROADMAP now has the rerun link and a new
+item, showing the exception line a cited stack frame belongs to, to build only if the rerun
+shows frame-only answers are common.
+

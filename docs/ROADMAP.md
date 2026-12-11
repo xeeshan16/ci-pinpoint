@@ -15,10 +15,17 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   logs against a hosted model with a cost cap, and report citation precision/recall
   with confidence intervals, against a model-level baseline (the same model given the
   `tail` of the log instead of the selected excerpt).
-- **Decide the default for failing-test groups.** Rerun `eval` with `groups` on all 33
-  LogChunks logs (the first run stopped at 30) and find out why the opening example cited
-  no labelled line with groups; turn `test_groups` on by default only if neither result
-  goes the other way.
+- **Decide the default for failing-test groups.** The rerun over all 33 LogChunks logs
+  with the corrected test names (`groups-v2`) and every citation recorded is
+  [eval run 48791347497](https://github.com/xeeshan16/ci-pinpoint/actions/runs/48791347497);
+  read it from the job log (per case: what each arm cited, and why citations were
+  rejected). Turn `test_groups` on by default only if it does not lose labelled citations
+  overall, and check whether frame-only diagnoses (the README example's failure mode with
+  groups, 2026-12-11) are more common with groups than without.
+- **A cited stack frame should bring its exception.** On the README example the model cited
+  only `at …` frames; they are verified, but a developer reading them does not see the
+  message. If the rerun shows this is common, show the exception line each cited frame
+  belongs to next to it (labelled as added by the tool, not cited by the model).
 - **One diagnosis per failing-test group.** The model can now be told the groups and say
   which it explains (below, opt-in). When it leaves groups out, diagnose those separately
   (one call per group, capped), and decide from the `groups_report.py` numbers how often a
