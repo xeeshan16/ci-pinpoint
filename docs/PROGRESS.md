@@ -871,3 +871,54 @@ fixtures only, read from the job log)
 item, showing the exception line a cited stack frame belongs to, to build only if the rerun
 shows frame-only answers are common.
 
+
+## Maintenance — 2026-12-12: groups on by default, and a cited frame brings its exception
+
+**Why.** CI was green on main in all three finished repositories. The top v0.2 item was the
+default for failing-test groups, waiting on the complete rerun dispatched on 2026-12-11
+([eval run 48791347497](https://github.com/xeeshan16/ci-pinpoint/actions/runs/48791347497),
+all 33 LogChunks logs with two or more failing tests plus the fixtures, `groups-v2`,
+qwen2.5:3b on Ollama, CPU runner, budget 2,000, temperature 0, no cache). It finished in
+83 minutes; read from the job log today.
+
+**Read** (per case, both arms)
+- LogChunks: a labelled line cited in 13 without groups and 21 with; 12 gained, 4 lost
+  (two-sided sign test p ≈ 0.077). Largest group's cause line cited: 5 against 20. Usable:
+  32 against 33. Mean input tokens 3,223 against 3,555, output 421 against 374, 68 s against
+  71 s per log.
+- All 4 losses are nginx-proxy logs with 79 to 81 refused connections: with groups the model
+  cited one verified `ConnectionError` line per group, not the block LogChunks labels.
+- Frame-only answers: 1 per arm on LogChunks, but the "with" one (awesome-go 560330322) is a
+  Go test message, `repo_test.go:131: expected …`, which `STACK_FRAME` also matches. Real
+  frame-only answers: the spring-config fixture with groups (L2582, L2583, L2584, L2547) and
+  retrofit 403602199 without.
+- The fixture: without groups the model cited the inner `Caused by: …
+  IllegalArgumentException: unknown PII type` (L2588, labelled); with groups, four frames.
+
+**Decision.** The rule in the roadmap was met (no overall loss, frame-only answers not more
+common), so `test_groups` is on by default. The README log still loses its labelled
+citation with groups, so the frame item was built too, even though frame-only answers are
+rare: the opening example is what a new user runs first.
+
+**Built**
+- The exception a cited frame belongs to (`diagnose/frames.py`, ADR 0011): walk up over
+  JVM/JavaScript/.NET frames (with up to three message lines) or down over Python frames to
+  an exception header; add it as `diagnosis.frame_exceptions`, never as a citation; shown
+  with `+` in text, marked in Markdown and the annotation; instruction-like lines never
+  added, at most three. On the four frames the model cited it adds L2581
+  (`IllegalStateException … unknown PII type`, the labelled text) and L2531.
+  `groups_report.py` lists added lines and counts "labelled line cited or added".
+- Groups on by default (`config.py`; `--no-test-groups`, `CI_PINPOINT_TEST_GROUPS=false`);
+  ADR 0010 amended with the rerun. Two changes-prompt tests now pin groups off, since they
+  check the changes schema on its own.
+- New roadmap item: Go test messages are scored as stack frames (×0.15) by `STACK_FRAME`.
+  Not changed today, because it moves the measured line recall and needs its own eval run.
+
+**Verified**
+- Locally: ruff, ruff format, mypy strict, 591 tests (10 new; the frame tests use the real
+  fixture log and the citations from run 48791347497).
+- In CI: see the Slack post for the run links.
+
+**Not measured**: no new real-model run today. The added lines are deterministic, so the
+README example shows the pipeline replaying the model's recorded citations, labelled as
+such. The next groups-report run will count "labelled line cited or added" per arm.

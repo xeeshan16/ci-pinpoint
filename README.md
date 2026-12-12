@@ -123,7 +123,7 @@ cache, with no model call. Useful flags: `--format markdown|json` (Markdown for 
 agents and scripts), `--no-llm` (just the selected lines), `--budget 4000` (excerpt size in
 tokens), `--diff-base origin/main` or `--diff pr.diff` (which changed files the failure
 points at, below), `--rerank` (one extra model call to re-rank candidate blocks),
-`--test-groups` (tell the model the failing-test groups and report which it explains, below),
+`--no-test-groups` (don't show the model the failing-test groups, which it sees by default, below),
 `--no-redact`, `--show-excerpt`, `-v`.
 
 Exit codes: `0` diagnosed with at least one verified citation (or `--no-llm`), `1` the model
@@ -225,45 +225,68 @@ problems. The groups are in the JSON brief (`failures`), the Markdown job summar
 annotation and the MCP `list_failures` tool
 ([ADR 0009](docs/adr/0009-group-failing-tests-by-cause-without-a-model.md)).
 
-**Which groups does the diagnosis explain?** With `--test-groups` (or
-`CI_PINPOINT_TEST_GROUPS=true`), a log with two or more failing tests also shows the model
-the four largest groups, ids `G1` to `G4`, each with its cause line, fenced as untrusted log
-text. The model answers which ids its root cause accounts for (an enum in the decoding
-schema; ids it invents are dropped), and the brief adds a line such as
+**Which groups does the diagnosis explain?** A log with two or more failing tests also
+shows the model the four largest groups, ids `G1` to `G4`, each with its cause line, fenced
+as untrusted log text. The model answers which ids its root cause accounts for (an enum in
+the decoding schema; ids it invents are dropped), and the brief adds a line such as
 `explains    G1: 18 of 19 failing tests; not explained: G2 (1)`, in the text, the Markdown
 summary, the JSON (`diagnosis.coverage`), the annotation and `diagnose_run`. The cause lines
 it was shown may be cited, which matters when the excerpt missed them: in 15 of the 72
 LogChunks logs with failing tests the largest group's labelled cause line is outside the
 2,000-token excerpt. A group whose cause reads like an instruction to a model is listed
-with its count but its text is withheld. It is off by default
-([ADR 0010](docs/adr/0010-show-the-model-the-failing-test-groups.md)). Measured once with
-qwen2.5:3b on Ollama (CPU runner, 2,000-token budget, temperature 0, no cache; `eval`
-workflow [run 47827042450](https://github.com/xeeshan16/ci-pinpoint/actions/runs/47827042450),
-`scripts/groups_report.py`), diagnosing each log with 2+ failing tests with and without the
-groups:
+with its count but its text is withheld. This is on by default since 2026-12-12;
+`--no-test-groups` or `CI_PINPOINT_TEST_GROUPS=false` turns it off
+([ADR 0010](docs/adr/0010-show-the-model-the-failing-test-groups.md)). Logs with fewer than
+two failing tests get the same prompt either way.
 
-| logs with 2+ failing tests | cites a labelled line, without groups | with groups | only with | only without |
-|---|---|---|---|---|
-| LogChunks, 30 of 33 (the run hit its time limit) | 12 | 17 | 7 | 2 |
-| GitHub Actions fixtures (the log above) | 1 | 0 | 0 | 1 |
+Measured with qwen2.5:3b on Ollama (CPU runner, 2,000-token budget, temperature 0, no
+cache; `scripts/groups_report.py`), diagnosing every log with 2+ failing tests with and
+without the groups. The decision rests on the complete rerun with test names shown as
+`Class.method` (`groups-v2`), `eval` workflow
+[run 48791347497](https://github.com/xeeshan16/ci-pinpoint/actions/runs/48791347497):
 
-A direction, not a proven gain: 7 against 2 changed logs is not significant on its own
-(two-sided sign test p ≈ 0.18), and on this README's own example the diagnosis with groups
-cited two verified lines but no labelled one. All 31 diagnoses with groups said which
-groups they explain: G1 in 26, more than one group in 17. Groups add a few hundred input
-tokens (429 on this log); a call took about 3 minutes on the CPU runner.
+| logs with 2+ failing tests | without groups | with groups |
+|---|---|---|
+| LogChunks (33): cites a labelled line | 13 | 21 |
+| LogChunks: cites the largest group's cause line | 5 | 20 |
+| LogChunks: usable diagnosis (a citation verified) | 32 | 33 |
+| LogChunks: mean input / output tokens | 3,223 / 421 | 3,555 / 374 |
+| GitHub Actions fixture (the log above): cites a labelled line | 1 | 0 |
 
-Rerun on this example on 2026-12-11 with the test names fixed (`groups-v2`: the first run
-showed the model `io.github…EnricherAutoConfigurationTest.hostedProvide…` instead of
-`EnricherAutoConfigurationTest.hostedProvidersNeedTheirCredentials`; [run
-48788105524](https://github.com/xeeshan16/ci-pinpoint/actions/runs/48788105524), same model and
-settings), and this time with every citation recorded: without groups the model cited the
-`IllegalStateException … unknown PII type` line (labelled) and three stack frames below it;
-with groups it cited only stack frames (`PipelineRegistry.from`, `PiiDetectors.named`, and
-one more), all verified, so the brief was usable but showed where the exception was thrown,
-not what it said, and named the category `compile` (without groups: `other`; the right
-answer is `configuration`). One log at temperature 0 is one sample, so the report now counts
-frame-only diagnoses in both arms. It stays opt-in until the rerun over every log is read.
+12 logs gained a labelled citation and 4 lost it (two-sided sign test p ≈ 0.077): a clear
+direction, not a proven gain. All 4 losses are nginx-proxy logs whose 79 to 81 failing tests
+are refused connections; with groups the model cited one `ConnectionError` line per group
+(verified, but not the one block LogChunks labels). Every diagnosis with groups said which
+groups it explains (G1 in 28 of 33). The first run (30 of 33 logs, names clipped to 80
+characters, [run 47827042450](https://github.com/xeeshan16/ci-pinpoint/actions/runs/47827042450))
+went the same way: 12 against 17.
+
+**A cited stack frame brings its exception.** On the opening example the model with groups
+cited only `at …` frames (`PipelineRegistry.from` and three more): verified, but they say
+where the exception was thrown, not what it said. So for every cited frame whose exception
+line the model did not cite, the brief adds that line, found by walking the trace in the log
+(JVM, JavaScript and .NET frames up to their exception, Python frames down to theirs; no
+model involved, instruction-like lines never added, at most three):
+
+```text
+  Evidence (checked against the log)
+    L2582   	at io.github.xeeshan16.enricher.spring.PipelineRegistry.from(PipelineRegistry.java:83)
+    L2583   	at io.github.xeeshan16.enricher.spring.EnricherAutoConfiguration.enricherPipelineRegistry(EnricherAutoConfiguration.java:310)
+    L2584   	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+    L2547   	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+  + L2581   Caused by: java.lang.IllegalStateException: invalid pipeline 'enricher.pipelines.triage': unknown PII type 'pan,iban,email,phone'; use pan, iban, email or phone
+             [added, not cited: the exception cited frames L2582, L2583, L2584 belong to]
+  + L2531   java.lang.IllegalStateException: Unstarted application context org.springframework.boot.test.context.assertj.AssertableApplicationContext[startupFailure=org.s…
+             [added, not cited: the exception cited frame L2547 belongs to]
+```
+
+(The four citations are the ones qwen2.5:3b made with groups in run 48791347497, replayed
+through the pipeline with a scripted reply, as in `tests/test_frames.py`; the `+` lines are
+what the tool adds for them, last one cut here.) L2581 holds the labelled text. Added lines are
+in `diagnosis.frame_exceptions` in the JSON, marked in Markdown and the annotation, and
+never counted as model citations. In that run, frame-only answers were rare: this log with
+groups and one retrofit log without them, out of 34 logs per arm
+([ADR 0011](docs/adr/0011-add-the-exception-a-cited-frame-belongs-to.md)).
 
 ### From a coding agent (MCP)
 
@@ -359,7 +382,7 @@ directory (or the file named by `CI_PINPOINT_CONFIG`). See [.env.example](.env.e
 | `CI_PINPOINT_TIMEOUT_S`, `CI_PINPOINT_MAX_RETRIES` | `120`, `3` | per-call timeout, retries with backoff |
 | `CI_PINPOINT_EMBEDDER`, `CI_PINPOINT_EMBED_MODEL` | `none` | block re-ranking: `ollama` (`nomic-embed-text`), `openai` (`text-embedding-3-small`), `openai-compatible` (+ `CI_PINPOINT_EMBED_BASE_URL`), `auto` |
 | `CI_PINPOINT_RERANK` | `false` | re-rank candidate blocks with the chat model before selection (`--rerank`) |
-| `CI_PINPOINT_TEST_GROUPS` | `false` | show the model the failing tests grouped by cause and report which groups the diagnosis explains (`--test-groups`) |
+| `CI_PINPOINT_TEST_GROUPS` | `true` | show the model the failing tests grouped by cause and report which groups the diagnosis explains (`--no-test-groups` turns it off) |
 | `CI_PINPOINT_REDACT` | `true` | redact secrets from the log before anything else (`--no-redact` turns it off) |
 | `CI_PINPOINT_CONCURRENCY` | `4` | failed jobs of one run diagnosed at once (`--concurrency`); local models serialise |
 | `CI_PINPOINT_CACHE_DIR` | `~/.cache/ci-pinpoint` | verified briefs and embeddings; `--no-cache` or `CI_PINPOINT_NO_CACHE=1` to bypass |
@@ -529,7 +552,9 @@ for 0 of 6 at 500 tokens and 1 of 6 at 2,000, `grep` for 1 and 5 of 6.
 
 **With a model on top** (Ollama `qwen2.5:3b` on a CPU-only GitHub runner, a deterministic
 sample of 40 test-split logs, 2,000-token budget,
-[eval run 43596658594](https://github.com/xeeshan16/ci-pinpoint/actions/runs/43596658594)):
+[eval run 43596658594](https://github.com/xeeshan16/ci-pinpoint/actions/runs/43596658594);
+measured before failing-test groups existed, which change the prompt only for logs with two
+or more failing tests):
 
 | verified diagnosis | cites a labelled line | citation precision | errors | mean latency | mean tokens in / out |
 |---|---|---|---|---|---|
@@ -690,8 +715,8 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
 
 The full list is in [docs/ROADMAP.md](docs/ROADMAP.md). The three that matter most: a
 labelled GitHub Actions evaluation set (LogChunks is Travis CI from 2018 to 2019),
-model-level evaluation at scale against hosted models with a cost cap, and showing the
-failing-test groups to the model, with one diagnosis per group when the causes differ.
+model-level evaluation at scale against hosted models with a cost cap, and one diagnosis
+per failing-test group when the causes differ.
 
 ## License
 

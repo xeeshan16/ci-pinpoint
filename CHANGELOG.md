@@ -6,9 +6,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Failing-test groups are shown to the model by default (`--no-test-groups` or
+  `CI_PINPOINT_TEST_GROUPS=false` turns them off). On all 33 LogChunks logs with two or more
+  failing tests, qwen2.5:3b cited a labelled line in 21 with groups and 13 without (eval
+  run 48791347497). Logs with fewer than two failing tests get the same prompt as before;
+  the setting is part of the cache key, so briefs cached with it off are not reused.
+
 ### Added
-- Which failing-test groups a diagnosis explains (opt-in: `--test-groups` or
-  `CI_PINPOINT_TEST_GROUPS=true`): for logs with two or more failing tests, the four largest
+- The exception a cited stack frame belongs to: when the model cites `at …` or
+  `File "…"` frames but not their exception line, the brief adds that line (found by
+  walking the trace; JVM, JavaScript, .NET and Python), marked as added by the tool and kept
+  apart from the model's citations in `diagnosis.frame_exceptions`, the text and Markdown
+  output and the annotation. Instruction-like lines are never added; at most three. See
+  ADR 0011.
+- `scripts/groups_report.py` lists the added lines per arm and counts logs where a labelled
+  line is cited or added.
+- Which failing-test groups a diagnosis explains (`--test-groups` /
+  `CI_PINPOINT_TEST_GROUPS`; on by default since the change above): for logs with two or more failing tests, the four largest
   cause groups are shown to the model (fenced as log text, ids `G1` to `G4`, instruction-like
   causes withheld) and it answers with an `explains` list, an enum in the decoding schema.
   Unlisted ids are dropped with a warning. The brief reports `diagnosis.coverage` ("G1: 18 of

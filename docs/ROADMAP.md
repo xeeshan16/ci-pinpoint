@@ -15,17 +15,14 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   logs against a hosted model with a cost cap, and report citation precision/recall
   with confidence intervals, against a model-level baseline (the same model given the
   `tail` of the log instead of the selected excerpt).
-- **Decide the default for failing-test groups.** The rerun over all 33 LogChunks logs
-  with the corrected test names (`groups-v2`) and every citation recorded is
-  [eval run 48791347497](https://github.com/xeeshan16/ci-pinpoint/actions/runs/48791347497);
-  read it from the job log (per case: what each arm cited, and why citations were
-  rejected). Turn `test_groups` on by default only if it does not lose labelled citations
-  overall, and check whether frame-only diagnoses (the README example's failure mode with
-  groups, 2026-12-11) are more common with groups than without.
-- **A cited stack frame should bring its exception.** On the README example the model cited
-  only `at …` frames; they are verified, but a developer reading them does not see the
-  message. If the rerun shows this is common, show the exception line each cited frame
-  belongs to next to it (labelled as added by the tool, not cited by the model).
+- **Go test messages are not stack frames.** The frame pattern in `heuristics.py`
+  (`STACK_FRAME`) matches any indented `name.go:<line>` prefix, so a Go test failure such
+  as `    repo_test.go:131: expected 'gqlgen' but actual is 'graphql-go'` (awesome-go,
+  LogChunks 560330322, a labelled line) is scored like a frame (×0.15), and the
+  groups report counted that answer as frame-only. Real Go frames end after the line
+  number (optionally ` +0x…`). Tighten the pattern, add tests from that log, and rerun the
+  deterministic LogChunks eval to see what it does to line recall before merging.
+  *Good first issue:* `src/ci_pinpoint/heuristics.py`, `tests/test_heuristics.py`.
 - **One diagnosis per failing-test group.** The model can now be told the groups and say
   which it explains (below, opt-in). When it leaves groups out, diagnose those separately
   (one call per group, capped), and decide from the `groups_report.py` numbers how often a
@@ -45,7 +42,17 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Done since v0.1.0
 
-- **The failing-test groups in the prompt** (unreleased, opt-in with `--test-groups`): the
+- **Failing-test groups on by default** (unreleased): on the complete LogChunks rerun with
+  qwen2.5:3b, a labelled line was cited in 21 of 33 logs with groups and 13 without (12
+  gained, 4 lost, p ≈ 0.077), the largest group's cause line in 20 against 5, and frame-only
+  answers were not more common; `--no-test-groups` turns them off
+  ([ADR 0010](adr/0010-show-the-model-the-failing-test-groups.md), amended).
+- **A cited stack frame brings its exception** (unreleased): the exception line a cited
+  frame's trace belongs to is added to the brief, marked as added by the tool; on the
+  README example it is the labelled line the model left out
+  ([ADR 0011](adr/0011-add-the-exception-a-cited-frame-belongs-to.md)).
+
+- **The failing-test groups in the prompt** (unreleased; opt-in at first, now the default): the
   model sees the four largest groups with their cause lines (citable, fenced, instruction-like
   causes withheld) and answers which it explains; the brief reports the coverage. With
   qwen2.5:3b on 30 LogChunks logs with several failing tests, a labelled line was cited in
