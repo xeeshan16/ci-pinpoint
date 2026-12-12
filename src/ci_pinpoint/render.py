@@ -7,7 +7,14 @@ from collections.abc import Sequence
 
 from ci_pinpoint.failures import short_test_name
 from ci_pinpoint.heuristics import score_text
-from ci_pinpoint.models import Accounting, Brief, ChangeReport, CitationStatus, FailureReport
+from ci_pinpoint.models import (
+    Accounting,
+    Brief,
+    ChangeReport,
+    CitationStatus,
+    DiagnosisResult,
+    FailureReport,
+)
 
 FORMATS = ("text", "markdown", "json")
 MAX_LINE_CHARS = 240
@@ -245,6 +252,33 @@ def _reduction(brief: Brief) -> str:
     return text
 
 
+def _frames(frames: Sequence[int]) -> str:
+    """``cited frame L12 belongs to`` or ``cited frames L12, L13 belong to``."""
+    listed = ", ".join(f"L{no}" for no in frames)
+    return (
+        f"cited frame {listed} belongs to"
+        if len(frames) == 1
+        else f"cited frames {listed} belong to"
+    )
+
+
+def _evidence_text(d: DiagnosisResult) -> list[str]:
+    """Verified citations, then the exception lines the tool added for cited frames."""
+    out: list[str] = []
+    if d.citations:
+        for c in d.citations:
+            mark = "" if c.status is CitationStatus.VERIFIED else "  [line number corrected]"
+            out.append(f"    L{c.line:<6} {_clip(c.text, 200)}{mark}")
+    else:
+        out.append("    none of the model's citations could be verified; treat with care")
+    for fx in d.frame_exceptions:
+        out.append(f"  + L{fx.line:<6} {_clip(fx.text, 200)}")
+        out.append(f"             [added, not cited: the exception {_frames(fx.frames)}]")
+    if d.rejected_citations:
+        out.append(f"    ({len(d.rejected_citations)} unverifiable citation(s) dropped)")
+    return out
+
+
 def render_text(brief: Brief, *, show_excerpt: bool = False) -> str:
     out = [f"✖ {_title(brief)}"]
     if brief.job_url:
@@ -270,14 +304,7 @@ def render_text(brief: Brief, *, show_excerpt: bool = False) -> str:
             "",
             "  Evidence (checked against the log)",
         ]
-        if d.citations:
-            for c in d.citations:
-                mark = "" if c.status is CitationStatus.VERIFIED else "  [line number corrected]"
-                out.append(f"    L{c.line:<6} {_clip(c.text, 200)}{mark}")
-        else:
-            out.append("    none of the model's citations could be verified; treat with care")
-        if d.rejected_citations:
-            out.append(f"    ({len(d.rejected_citations)} unverifiable citation(s) dropped)")
+        out += _evidence_text(d)
         out += ["", "  Suggested fix", *[f"    {line}" for line in diag.suggested_fix.splitlines()]]
         if d.warnings:
             out += ["", "  ⚠ Warnings", *[f"    - {w}" for w in d.warnings]]
@@ -332,6 +359,11 @@ def render_markdown(brief: Brief, *, show_excerpt: bool = True, category_hint: b
             out += [f"- `L{c.line}` {_md_code(_clip(c.text, 200))}" for c in d.citations]
         else:
             out.append("- none of the model's citations could be verified")
+        out += [
+            f"- `L{fx.line}` {_md_code(_clip(fx.text, 200))} _(added by ci-pinpoint, not "
+            f"cited: the exception {_frames(fx.frames)})_"
+            for fx in d.frame_exceptions
+        ]
         out += ["", "**Suggested fix.** " + diag.suggested_fix]
         if d.warnings:
             out += ["", *[f"> ⚠ {w}" for w in d.warnings]]
@@ -374,7 +406,12 @@ def github_annotation(brief: Brief) -> str:
     if d is not None and d.verified:
         diag = d.diagnosis
         cited = ", ".join(f"L{c.line}" for c in d.citations)
-        message = f"{diag.summary}\nEvidence: {cited}\nFix: {diag.suggested_fix}"
+        message = f"{diag.summary}\nEvidence: {cited}"
+        if d.frame_exceptions:
+            message += "\nException of the cited frames: " + ", ".join(
+                f"L{fx.line}: {_clip(fx.text, 160)}" for fx in d.frame_exceptions
+            )
+        message += f"\nFix: {diag.suggested_fix}"
         if d.culprit is not None:
             message += f"\nLikely culprit: {d.culprit.path}"
         explained = coverage_line(brief)

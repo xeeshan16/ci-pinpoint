@@ -169,6 +169,15 @@ class RejectedCitation(BaseModel):
     reason: str
 
 
+class FrameException(BaseModel):
+    """Added by ci-pinpoint, not cited by the model: the exception line a cited stack
+    frame belongs to, found by walking the trace in the log (no model involved)."""
+
+    line: int
+    text: str
+    frames: list[int] = Field(description="The cited frame lines whose trace this line heads.")
+
+
 class TokenUsage(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
@@ -334,6 +343,12 @@ class DiagnosisResult(BaseModel):
         default=None,
         description="When the log reports two or more failing tests: which groups of them "
         "the diagnosis explains. Ids the model invented are dropped.",
+    )
+    frame_exceptions: list[FrameException] = Field(
+        default_factory=list,
+        description="Added by the tool, not by the model: for cited stack frames, the "
+        "exception line their trace belongs to when the model did not cite it. A frame says "
+        "where an exception was thrown; this line says what it was.",
     )
 
     @computed_field  # type: ignore[prop-decorator]

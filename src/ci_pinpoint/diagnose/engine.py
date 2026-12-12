@@ -8,6 +8,7 @@ from collections.abc import Mapping
 
 from ci_pinpoint.changes.prompt import ChangesPrompt, resolve_culprit
 from ci_pinpoint.diagnose.citations import UNTRUSTED_REASON, verify_citations
+from ci_pinpoint.diagnose.frames import frame_exceptions
 from ci_pinpoint.diagnose.groups import GroupsPrompt, resolve_coverage
 from ci_pinpoint.diagnose.parse import DiagnosisParseError, parse_diagnosis, salvage_diagnosis
 from ci_pinpoint.diagnose.prompt import (
@@ -100,6 +101,7 @@ def _result(
         warnings=warnings,
         culprit=culprit,
         coverage=coverage,
+        frame_exceptions=frame_exceptions(verified, lines, flagged),
     )
 
 

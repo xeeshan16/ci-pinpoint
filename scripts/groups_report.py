@@ -60,6 +60,9 @@ def _arm_lines(arm: str, row: dict[str, Any], labels: frozenset[int]) -> list[st
     for c in row.get("citations", []):
         mark = "labelled" if c["line"] in labels else "not labelled"
         out.append(f"    cited L{c['line']} ({c['status']}, {mark}): {c['text']}")
+    for c in row.get("added", []):
+        mark = "labelled" if c["line"] in labels else "not labelled"
+        out.append(f"    added L{c['line']} (exception of cited frames, {mark}): {c['text']}")
     for c in row.get("rejected", []):
         out.append(f"    rejected L{c['line']} ({c['reason']}): {c['text']}")
     if "explains" in row:
@@ -88,6 +91,11 @@ def _arm(case: Case, text: str, settings: Settings, chat: ChatModel) -> dict[str
         "frames_only": bool(d and d.citations)
         and all(STACK_FRAME.match(c.text) for c in (d.citations if d else [])),
         "cited_top_cause": top.cause_line in cited or top.cause.strip() in cited_text,
+        # The exception lines the tool adds for cited frames (not model citations).
+        "label_with_added": any(
+            no in case.label_lines
+            for no in cited + [fx.line for fx in (d.frame_exceptions if d else [])]
+        ),
         "top_cause_in_excerpt": top.cause_line in by_no,
         "input_tokens": brief.accounting.input_tokens if brief.accounting else 0,
         "output_tokens": brief.accounting.output_tokens if brief.accounting else 0,
@@ -97,6 +105,10 @@ def _arm(case: Case, text: str, settings: Settings, chat: ChatModel) -> dict[str
         "citations": [
             {"line": c.line, "status": str(c.status), "text": c.text[:TEXT_CHARS]}
             for c in (d.citations if d else [])
+        ],
+        "added": [
+            {"line": fx.line, "frames": fx.frames, "text": fx.text[:TEXT_CHARS]}
+            for fx in (d.frame_exceptions if d else [])
         ],
         "rejected": [
             {"line": c.line, "reason": c.reason, "text": c.text[:TEXT_CHARS]}
@@ -180,6 +192,7 @@ def _summary(name: str, rows: list[dict[str, Any]]) -> list[str]:
         ("cited_label", "cites a labelled line"),
         ("cited_top_cause", "cites the largest group's cause line"),
         ("frames_only", "cites only stack frames"),
+        ("label_with_added", "a labelled line is cited or added for a cited frame"),
     ):
         out.append(
             f"| {label} | {_count(rows, 'without', key)}/{n} | {_count(rows, 'with', key)}/{n} |"
