@@ -6,6 +6,16 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Next (v0.2)
 
+- **Repeated lines cited with the wrong number.** In the complete groups rerun
+  ([eval run 48791347497](https://github.com/xeeshan16/ci-pinpoint/actions/runs/48791347497)),
+  39 of 62 rejected citations failed only because the quoted text is on several shown
+  lines and the cited number is not one of them (repeated `Caused by:` messages, Lantern's
+  repeated settings errors). On the README example on 2026-12-12 this is how the model's
+  citation of the labelled message was lost. Proposal: when every candidate contains the
+  quote, relocate to the candidate nearest the cited number, marked as corrected. Measure
+  it before merging: dispatch the `eval` workflow with `groups` (all logs, about 85 minutes)
+  on a branch and compare labelled citations and citation precision against run
+  48791347497, since it changes verification for every log.
 - **A GitHub Actions evaluation set.** LogChunks is Travis CI from 2018 to 2019; the
   GitHub Actions evidence is six hand-labelled logs. Collect 100+ public failed Actions
   logs across languages, label the root-cause lines, and publish the labels (not the

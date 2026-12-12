@@ -919,6 +919,16 @@ rare: the opening example is what a new user runs first.
   fixture log and the citations from run 48791347497).
 - In CI: see the Slack post for the run links.
 
-**Not measured**: no new real-model run today. The added lines are deterministic, so the
-README example shows the pipeline replaying the model's recorded citations, labelled as
-such. The next groups-report run will count "labelled line cited or added" per arm.
+**Real-model check** ([eval run 48977681123](https://github.com/xeeshan16/ci-pinpoint/actions/runs/48977681123),
+fixtures only, same model and settings, on the pushed code). The fixture's answer with
+groups was not the one from 2026-12-11: it cited `java.lang.IllegalStateException: boom`
+(L430, verified, not labelled) and its citation of `java.lang.IllegalArgumentException:
+unknown PII type …` was rejected as "does not match the cited line and is ambiguous
+elsewhere" (the message is on one line per failing test). No frames, so nothing added.
+Without groups: the labelled L2581 plus three frames. So the added-line feature did not
+fire on this run, and the README example with groups still lacks a labelled citation.
+
+**Found for next time.** In the complete rerun, 39 of the 62 rejected citations were
+"ambiguous elsewhere": the model quoted a line that repeats in the log and gave the wrong
+number. That is now the first roadmap item, with a measurement plan, because it changes
+citation verification for every log and needs a full rerun before it ships.

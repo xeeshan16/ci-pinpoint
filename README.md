@@ -288,6 +288,15 @@ never counted as model citations. In that run, frame-only answers were rare: thi
 groups and one retrofit log without them, out of 34 logs per arm
 ([ADR 0011](docs/adr/0011-add-the-exception-a-cited-frame-belongs-to.md)).
 
+This log is still the weak spot. Rerun on 2026-12-12 with the same model and settings
+([run 48977681123](https://github.com/xeeshan16/ci-pinpoint/actions/runs/48977681123)), the
+answer with groups was different again: it cited an unrelated `IllegalStateException: boom`
+(L430, verified, not labelled), and its citation of the `unknown PII type` message was
+rejected because that text is on many lines and the line number it gave was wrong. No
+frames were cited, so nothing was added. Without groups it cited the labelled
+`IllegalStateException … unknown PII type` line. Temperature 0 on a CPU runner did not give
+the same reply on two days, so one-log comparisons here are anecdotes.
+
 ### From a coding agent (MCP)
 
 `ci-pinpoint mcp` is an MCP server over stdio with five tools: `diagnose_run` (the brief),
