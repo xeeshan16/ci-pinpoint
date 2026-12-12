@@ -101,7 +101,7 @@ def _parser() -> argparse.ArgumentParser:
         action=argparse.BooleanOptionalAction,
         default=None,
         help="show the model the failing tests grouped by cause (when the log reports two "
-        "or more) and report which groups the diagnosis explains",
+        "or more) and report which groups the diagnosis explains (on by default)",
     )
     ex.add_argument("--show-excerpt", action="store_true", help="print the selected lines too")
     ex.add_argument(

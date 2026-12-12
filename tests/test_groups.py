@@ -326,10 +326,10 @@ def test_pipeline_shows_groups_and_renders_coverage_everywhere() -> None:
     assert payload["diagnosis"]["coverage"]["explained"] == ["G1"]
 
 
-def test_setting_off_keeps_the_prompt_without_groups() -> None:
+def test_groups_are_on_by_default_and_the_setting_turns_them_off() -> None:
     raw = RawLog(text=_spring_text(), source="spring.log")
-    on = load_settings(env={"CI_PINPOINT_TEST_GROUPS": "true"})
-    off = load_settings(env={})
+    on = load_settings(env={})
+    off = load_settings(env={"CI_PINPOINT_TEST_GROUPS": "false"})
     assert on.test_groups
     assert not off.test_groups
     brief = explain(raw, off, FakeChat())
@@ -342,9 +342,10 @@ def test_setting_off_keeps_the_prompt_without_groups() -> None:
 @pytest.mark.parametrize(
     ("flags", "env", "explained"),
     [
-        ([], {}, None),
-        (["--test-groups"], {}, ["G1"]),
-        ([], {"CI_PINPOINT_TEST_GROUPS": "1"}, ["G1"]),
+        ([], {}, ["G1"]),
+        (["--no-test-groups"], {}, None),
+        ([], {"CI_PINPOINT_TEST_GROUPS": "0"}, None),
+        (["--test-groups"], {"CI_PINPOINT_TEST_GROUPS": "0"}, ["G1"]),
         (["--no-test-groups"], {"CI_PINPOINT_TEST_GROUPS": "1"}, None),
     ],
 )

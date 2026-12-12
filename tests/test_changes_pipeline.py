@@ -32,6 +32,9 @@ CAUSE = (
 )
 
 
+NO_GROUPS = {"CI_PINPOINT_TEST_GROUPS": "false"}
+
+
 def _raw() -> RawLog:
     text = gzip.decompress(LOG.read_bytes()).decode("utf-8", "replace")
     return RawLog(text=text, source=LOG.name)
@@ -63,7 +66,8 @@ def test_model_sees_the_suspects_and_its_culprit_is_checked() -> None:
     raw = _raw()
     chat = ScriptedChat([_reply(raw, "C1")])
     changes = read_diff_file("-", _diff_text())
-    brief = explain(raw, load_settings(env={}), chat, changes=changes)
+    # Groups off: this checks the changes prompt on its own (groups have their own tests).
+    brief = explain(raw, load_settings(env=NO_GROUPS), chat, changes=changes)
     assert brief.diagnosis is not None
     assert brief.diagnosis.culprit is not None
     assert brief.diagnosis.culprit.path == REGISTRY
@@ -112,7 +116,7 @@ def test_with_changes_citations_come_last_so_a_cut_off_reply_keeps_the_culprit()
 def test_without_a_diff_the_prompt_and_schema_are_unchanged() -> None:
     raw = _raw()
     chat = ScriptedChat([_reply(raw, None)])
-    brief = explain(raw, load_settings(env={}), chat)
+    brief = explain(raw, load_settings(env=NO_GROUPS), chat)
     assert chat.schemas == [DIAGNOSIS_SCHEMA]
     assert "culprit" not in chat.requests[0][0].content
     assert brief.changes is None

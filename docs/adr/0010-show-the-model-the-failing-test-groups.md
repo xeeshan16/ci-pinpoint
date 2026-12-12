@@ -1,6 +1,6 @@
 # ADR 0010: Show the model the failing-test groups and check which it claims
 
-- Status: accepted (off by default until measured with a real model)
+- Status: accepted; on by default since 2026-12-12 (see the amendment at the end)
 - Date: 2026-12-07
 
 ## Context
@@ -96,4 +96,30 @@ and with the groups. LogChunks: 30 of the 33 such logs before the job's 180-minu
 several failing tests (the README's opening example) the labelled line was cited without
 groups and not with them. The default stays off until a complete rerun and a look at that
 regression.
+
+## Amendment (2026-12-12): on by default
+
+The complete rerun (`eval` workflow run 48791347497; qwen2.5:3b on Ollama, CPU runner,
+2,000-token budget, temperature 0, no cache) used `groups-v2`, which shows JVM test names
+as `Class.method` instead of fully qualified names clipped to 80 characters, and recorded
+every citation. All 33 LogChunks logs with two or more failing tests finished:
+
+- a labelled line was cited in 13 without groups and 21 with them; 12 logs gained it and 4
+  lost it (two-sided sign test p ≈ 0.077);
+- the largest group's cause line was cited in 5 without and 20 with;
+- a usable diagnosis in 32 without and 33 with;
+- diagnoses citing only stack frames: 1 in each arm (the one "with" case is a Go
+  `repo_test.go:131: expected …` message that the frame pattern also matches);
+- all 4 losses are nginx-proxy logs (79 to 81 refused connections), where the model with
+  groups cited one verified `ConnectionError` line per group rather than the block
+  LogChunks labels;
+- mean input tokens 3,223 without and 3,555 with, output 421 and 374.
+
+The rule the roadmap set was "on by default only if it does not lose labelled citations
+overall, and only after checking frame-only answers". It gains 8 overall and frame-only
+answers are not more common, so the default is now on. The README's opening example still
+loses its labelled citation with groups (it cites four frames of the labelled exception);
+ADR 0011 adds the exception line those frames belong to, so the brief shows the message
+anyway. `--no-test-groups` and `CI_PINPOINT_TEST_GROUPS=false` turn the groups off. Because
+the setting is part of the cache key, entries stored with it off are not reused.
 

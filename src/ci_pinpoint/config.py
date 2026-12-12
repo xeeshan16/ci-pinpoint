@@ -54,9 +54,10 @@ class Settings:
     # Local models (Ollama) serialise anyway, so this mainly helps hosted providers.
     concurrency: int = 4
     # Show the model the failing tests grouped by cause (two or more failing tests
-    # only) and ask which groups its diagnosis explains. Off until a real-model run
-    # on LogChunks shows it does not hurt the diagnosis (ADR 0010).
-    test_groups: bool = False
+    # only) and ask which groups its diagnosis explains. On since the full LogChunks
+    # rerun with qwen2.5:3b: a labelled line cited in 21 of 33 logs with groups,
+    # 13 without (ADR 0010, amended 2026-12-12).
+    test_groups: bool = True
     github_api_url: str = "https://api.github.com"
 
     def validate(self) -> Settings:
