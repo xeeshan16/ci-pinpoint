@@ -39,9 +39,13 @@ on:
       groups_only:
         description: groups comparison only for logs whose id contains this text (empty = every log)
         default: ""
+      replay_job:
+        description: id of a groups job in this repository whose logged citations to replay through this commit's verification (scripts/citations_replay.py; no model)
+        default: ""
 
 permissions:
   contents: read
+  actions: read  # the job log a replay reads
 
 jobs:
   logchunks:
@@ -100,6 +104,20 @@ jobs:
           if [ -n "$GROUPS_ONLY" ]; then args+=(--only "$GROUPS_ONLY"); fi
           uv run python scripts/groups_report.py "${args[@]}"
           cat reports/groups/groups.md >> "$GITHUB_STEP_SUMMARY"
+      - name: replay logged citations through this commit's verification
+        if: inputs.replay_job != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPLAY_JOB: ${{ inputs.replay_job }}
+        run: |
+          case "$REPLAY_JOB" in *[!0-9]*) echo "replay_job must be a job id"; exit 1;; esac
+          mkdir -p reports/replay
+          # gh refuses to print a job log (it has terminal colour codes), so fetch it directly.
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            -o reports/replay/job.log \
+            "https://api.github.com/repos/${{ github.repository }}/actions/jobs/$REPLAY_JOB/logs"
+          uv run python scripts/citations_replay.py reports/replay/job.log --data .data/logchunks --out reports/replay
+          cat reports/replay/replay.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

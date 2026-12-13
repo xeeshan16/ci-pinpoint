@@ -1,0 +1,14 @@
+2026-12-11T13:56:39.8154508Z Java/square@retrofit/failed/482509524: without cited_label=False, with cited_label=True explains=['G1', 'G2', 'G3', 'G4']
+2026-12-11T13:56:39.8183316Z   without: test | The test suite failed with several assertion errors and a null pointer exception.
+2026-12-11T13:56:39.8193454Z     cited L4090 (verified, not labelled): Tests run: 159, Failures: 14, Errors: 1, Skipped: 0, Time elapsed: 0.247 sec <<< FAILURE!
+2026-12-11T13:56:39.8193963Z     cited L4136 (verified, not labelled): org.junit.ComparisonFailure: expected:<...ue must not be null.[]"> but was:<...ue must not be null.[ (parameter #1)
+2026-12-11T13:56:39.8194725Z     cited L4712 (verified, not labelled):   bodyRequired(retrofit2.RequestFactoryTest): expected:<...ue must not be null.[]"> but was:<...ue must not be null.[ (parameter #1)(..)
+2026-12-11T13:56:39.8195440Z     rejected L4091 (text does not match the log): L4091: getWithNullUrl(retrofit2.RequestFactoryTest)  Time elapsed: 0.007 sec  <<< ERROR!
+2026-12-11T13:56:39.8195955Z L4092: java.lang.IllegalArgumentException: @Url parameter is null. (par
+2026-12-11T13:56:39.8196551Z     rejected L4627 (text does not match the log): L4627: multipartPartMapRejectsNullValues(retrofit2.RequestFactoryTest)  Time elapsed: 0.002 sec  <<< FAILURE!
+2026-12-11T13:56:39.8197007Z L4628: java.lang.AssertionError:
+2026-12-11T13:56:39.8197288Z L4629: Expecting 
+2026-12-11T13:56:39.8197698Z   with: test | The build failed due to test failures caused by null parameters and assertions in the tests.
+2026-12-11T13:56:39.8198203Z     cited L4130 (verified, labelled): Caused by: java.lang.NullPointerException: @Url parameter is null.
+2026-12-11T13:56:39.8198790Z     cited L4136 (verified, not labelled): org.junit.ComparisonFailure: expected:<...ue must not be null.[]"> but was:<...ue must not be null.[ (parameter #1)
+2026-12-11T13:56:39.8199831Z     cited L4173 (verified, labelled): java.lang.AssertionError:
