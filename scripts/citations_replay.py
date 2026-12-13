@@ -18,7 +18,10 @@ It measures a change to verification on the exact replies a model gave, so the
 comparison has no run-to-run model variance and needs no model at all. What it
 cannot see: a reply that was only kept after a repair (the log shows the final
 reply), and a model that would answer differently. Logged texts are clipped to
-160 characters, which the substring match accepts.
+160 characters, which the substring match accepts. That clipping can turn a quote
+that matched no line (the model's text ran on past the real line) into a prefix
+that does, so citations rejected for matching no line are not replayed: no change
+to choosing among matching lines can accept them, and the clipped text would.
 
     gh api repos/OWNER/ci-pinpoint/actions/jobs/JOB_ID/logs > groups.log
     uv run python scripts/citations_replay.py groups.log --data .data/logchunks
@@ -52,6 +55,8 @@ _CITED = re.compile(
 )
 _REJECTED = re.compile(r"^    rejected L(?P<line>\d+) \((?P<reason>[^()]*)\): (?P<text>.*)$")
 _EXPLAINS = re.compile(r"^    explains: (?P<ids>.*)$")
+# Rejected because the text is on no shown line: kept rejected, not replayed (above).
+NO_MATCH = "text does not match the log"
 
 
 @dataclass
@@ -95,7 +100,7 @@ def _reply(arm: LoggedArm) -> str:
         "summary": "replayed",
         "root_cause": "replayed",
         "citations": [{"line": no, "text": text} for no, text in arm.cited]
-        + [{"line": no, "text": text} for no, _, text in arm.rejected],
+        + [{"line": no, "text": text} for no, reason, text in arm.rejected if reason != NO_MATCH],
         "category": category,
         "suggested_fix": "replayed",
         "confidence": 0.5,
@@ -137,7 +142,8 @@ def replay_arm(case: Case, text: str, arm: LoggedArm, settings: Settings) -> dic
         "accepted": sorted(set(after) - before),
         "lost": sorted(before - set(after)),
         "rejected_before": len(arm.rejected),
-        "rejected_after": len(d.rejected_citations) if d else len(arm.rejected),
+        "rejected_after": (len(d.rejected_citations) if d else 0)
+        + sum(reason == NO_MATCH for _, reason, _ in arm.rejected),
         "label_before": any(no in labels for no in before),
         "label_after": any(no in labels for no in after),
         "labelled_before": sum(no in labels for no in before),

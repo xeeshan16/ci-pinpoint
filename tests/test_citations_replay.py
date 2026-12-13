@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -66,3 +67,20 @@ def test_replay_shows_the_with_arm_gaining_the_labelled_message() -> None:
     assert without["label_after"]
     table = "\n".join(script.summarise([{"id": case.id, "with": with_, "without": without}]))
     assert "now cites a labelled line via [2588]" in table
+
+
+def test_citations_that_matched_no_line_are_not_replayed() -> None:
+    """The log clips texts to 160 characters, which can turn a quote that ran on past
+    the real line into a prefix that matches it (seen on nginx-proxy in the first
+    LogChunks replay): those stay rejected."""
+    script = _script()
+    arm = script.LoggedArm(
+        category="test",
+        cited=[(5, "BUILD FAILURE")],
+        rejected=[
+            (9, script.NO_MATCH, "ConnectionError: HTTPConnectionPool(host='x', port=80)"),
+            (7, "text does not match the cited line and is ambiguous elsewhere", "boom"),
+        ],
+    )
+    reply = json.loads(script._reply(arm))
+    assert [c["line"] for c in reply["citations"]] == [5, 7]
