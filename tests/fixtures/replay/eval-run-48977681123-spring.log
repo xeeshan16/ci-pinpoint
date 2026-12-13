@@ -1,0 +1,12 @@
+2026-12-12T13:10:32.5805548Z spring-config-unknown-pii-type: without cited_label=True, with cited_label=False explains=['G1']
+2026-12-12T13:10:32.5806230Z   without: other | The application failed to start due to an invalid PII type 'pan,iban,email,phone'.
+2026-12-12T13:10:32.5807089Z     cited L2581 (relocated, labelled): Caused by: java.lang.IllegalStateException: invalid pipeline 'enricher.pipelines.triage': unknown PII type 'pan,iban,email,phone'; use pan, iban, email or phone
+2026-12-12T13:10:32.5808028Z     cited L2582 (relocated, not labelled): 	at io.github.xeeshan16.enricher.spring.PipelineRegistry.from(PipelineRegistry.java:83)
+2026-12-12T13:10:32.5811096Z     cited L2583 (relocated, not labelled): 	at io.github.xeeshan16.enricher.spring.EnricherAutoConfiguration.enricherPipelineRegistry(EnricherAutoConfiguration.java:310)
+2026-12-12T13:10:32.5812379Z     cited L2584 (relocated, not labelled): 	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+2026-12-12T13:10:32.5813388Z     rejected L2597 (text does not match the cited line and is ambiguous elsewhere): Expecting:
+2026-12-12T13:10:32.5814171Z   with: compile | The application fails to instantiate the PipelineRegistry due to an unknown PII type.
+2026-12-12T13:10:32.5814803Z     cited L430 (verified, not labelled): java.lang.IllegalStateException: boom
+2026-12-12T13:10:32.5815709Z     rejected L2582 (text does not match the cited line and is ambiguous elsewhere): java.lang.IllegalArgumentException: unknown PII type 'pan,iban,email,phone'; use pan, iban, email or phone
+2026-12-12T13:10:32.5816509Z     explains: ['G1']
+2026-12-12T13:10:32.7427602Z info    excerpt selected  source=smoke-test-missing-metrics raw_tokens=63069 excerpt_tokens=1978 blocks=5 candidates=8 ranked_with=None failing_tests=0

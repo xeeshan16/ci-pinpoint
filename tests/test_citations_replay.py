@@ -1,0 +1,68 @@
+"""scripts/citations_replay.py on a real groups job log (eval run 48977681123)."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from dataclasses import replace
+from pathlib import Path
+from types import ModuleType
+
+from ci_pinpoint.config import load_settings
+from ci_pinpoint.evaluation.dataset import load_manifest
+
+from .conftest import FIXTURES
+
+ROOT = Path(__file__).resolve().parent.parent
+LOG = Path(__file__).parent / "fixtures" / "replay" / "eval-run-48977681123-spring.log"
+
+
+def _script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "citations_replay", ROOT / "scripts" / "citations_replay.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_job_log_is_parsed_into_arms_with_their_citations() -> None:
+    logged = _script().parse_job_log(LOG.read_text())
+    arms = logged["spring-config-unknown-pii-type"]
+    assert set(arms) == {"without", "with"}
+    assert [no for no, _ in arms["without"].cited] == [2581, 2582, 2583, 2584]
+    assert arms["without"].rejected[0][:2] == (
+        2597,
+        "text does not match the cited line and is ambiguous elsewhere",
+    )
+    assert arms["with"].category == "compile"
+    assert [no for no, _ in arms["with"].cited] == [430]
+    assert arms["with"].rejected[0][0] == 2582
+    assert arms["with"].explains == ["G1"]
+    # Tabs in frame lines survive the timestamp prefix being stripped.
+    assert arms["without"].cited[1][1].startswith("\tat io.github")
+
+
+def test_replay_shows_the_with_arm_gaining_the_labelled_message() -> None:
+    script = _script()
+    arms = script.parse_job_log(LOG.read_text())["spring-config-unknown-pii-type"]
+    case = next(
+        c for c in load_manifest(FIXTURES).cases if c.id == "spring-config-unknown-pii-type"
+    )
+    settings = load_settings(env={}, overrides={"budget_tokens": 2000})
+    text = case.text()
+    with_ = script.replay_arm(case, text, arms["with"], replace(settings, test_groups=True))
+    without = script.replay_arm(case, text, arms["without"], replace(settings, test_groups=False))
+    assert with_["lost"] == []
+    assert without["lost"] == []
+    assert (with_["label_before"], with_["label_after"]) == (False, True)
+    assert with_["accepted"] == [2588]
+    assert with_["labelled_accepted"] == 1
+    assert with_["after"][2588] == "nearest"
+    assert without["label_before"]
+    assert without["label_after"]
+    table = "\n".join(script.summarise([{"id": case.id, "with": with_, "without": without}]))
+    assert "now cites a labelled line via [2588]" in table
