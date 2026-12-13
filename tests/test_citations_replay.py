@@ -84,3 +84,19 @@ def test_citations_that_matched_no_line_are_not_replayed() -> None:
     )
     reply = json.loads(script._reply(arm))
     assert [c["line"] for c in reply["citations"]] == [5, 7]
+
+
+def test_a_quote_with_newlines_continues_its_citation() -> None:
+    """qwen2.5:3b quoted two and three lines as one citation on retrofit 482509524
+    (eval run 48791347497); the continuation lines are not indented in the job log."""
+    log = Path(__file__).parent / "fixtures" / "replay" / "eval-run-48791347497-retrofit.log"
+    arms = _script().parse_job_log(log.read_text())["Java/square@retrofit/failed/482509524"]
+    without = arms["without"]
+    assert [no for no, _ in without.cited] == [4090, 4136, 4712]
+    assert [no for no, _, _ in without.rejected] == [4091, 4627]
+    assert without.rejected[0][2].endswith(
+        "\nL4092: java.lang.IllegalArgumentException: @Url parameter is null. (par"
+    )
+    assert without.rejected[1][2].count("\n") == 2
+    # The next arm still starts, and its first citation is read.
+    assert arms["with"].cited[0][0] == 4130

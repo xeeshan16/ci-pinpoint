@@ -39,8 +39,10 @@ from typing import Any
 
 from ci_pinpoint.config import Settings, load_settings
 from ci_pinpoint.diagnose import text_matches
+from ci_pinpoint.diagnose.groups import MAX_GROUPS_SHOWN
 from ci_pinpoint.evaluation.dataset import Case, load_logchunks, load_manifest
 from ci_pinpoint.models import FailureCategory, RawLog
+from ci_pinpoint.normalize import normalize
 from ci_pinpoint.pipeline import explain
 from ci_pinpoint.providers.fake import ScriptedChat
 
@@ -55,6 +57,8 @@ _CITED = re.compile(
 )
 _REJECTED = re.compile(r"^    rejected L(?P<line>\d+) \((?P<reason>[^()]*)\): (?P<text>.*)$")
 _EXPLAINS = re.compile(r"^    explains: (?P<ids>.*)$")
+# Log records and report headings: they end an arm's citations.
+_END = re.compile(r"^(?:(?:info|warning|error|debug)\s{2,}|##|Provider )")
 # Rejected because the text is on no shown line: kept rejected, not replayed (above).
 NO_MATCH = "text does not match the log"
 
@@ -68,28 +72,41 @@ class LoggedArm:
 
 
 def parse_job_log(text: str) -> dict[str, dict[str, LoggedArm]]:
-    """Case id -> arm -> what the model cited, from a groups_report job log."""
+    """Case id -> arm -> what the model cited, from a groups_report job log.
+
+    A cited text can hold newlines (models quote two lines as one), so a line that is
+    none of the known shapes continues the previous citation; a log record or a
+    report heading ends the arm."""
     cases: dict[str, dict[str, LoggedArm]] = {}
     arms: dict[str, LoggedArm] | None = None
     arm: LoggedArm | None = None
+    last: list[tuple[Any, ...]] | None = None  # the list the previous citation went to
     for raw in text.splitlines():
         line = _STAMP.sub("", raw.rstrip("\r"))
         if m := _CASE.match(line):
             arms = cases.setdefault(m["id"], {})
-            arm = None
+            arm = last = None
         elif arms is not None and (m := _ARM.match(line)):
             arm = arms[m["arm"]] = LoggedArm(category=m["category"])
-        elif arm is not None and (m := _CITED.match(line)):
+            last = None
+        elif arm is None:
+            continue
+        elif m := _CITED.match(line):
             arm.cited.append((int(m["line"]), m["text"]))
-        elif arm is not None and (m := _REJECTED.match(line)):
+            last = arm.cited
+        elif m := _REJECTED.match(line):
             arm.rejected.append((int(m["line"]), m["reason"], m["text"]))
-        elif arm is not None and (m := _EXPLAINS.match(line)):
+            last = arm.rejected
+        elif m := _EXPLAINS.match(line):
             ids = m["ids"].strip()
-            arm.explains = (
-                [] if ids == "None" else [str(i) for i in json.loads(ids.replace("'", '"'))]
-            )
-        elif line and not line.startswith("    "):
-            arm = None  # anything else ends the arm (the next "info" line, a summary)
+            if ids != "None":
+                arm.explains = [str(i) for i in json.loads(ids.replace("'", '"'))]
+            last = None
+        elif _END.match(line):
+            arm = last = None
+        elif last:
+            *head, tail = last[-1]
+            last[-1] = (*head, f"{tail}\n{line}")
     return cases
 
 
@@ -119,6 +136,11 @@ def replay_arm(case: Case, text: str, arm: LoggedArm, settings: Settings) -> dic
     before = {no for no, _ in arm.cited}
     labels = case.label_lines
     shown = {no: line for block in brief.excerpt for no, line in block.lines}
+    if settings.test_groups and brief.failures is not None:
+        # The groups block shows the largest groups' cause lines (citable).
+        lines = {line.no: line.text for line in normalize(text).lines}
+        for group in brief.failures.groups[:MAX_GROUPS_SHOWN]:
+            shown.setdefault(group.cause_line, lines.get(group.cause_line, ""))
     details = []
     for c in d.citations if d else []:
         if c.line in before:
@@ -129,7 +151,8 @@ def replay_arm(case: Case, text: str, arm: LoggedArm, settings: Settings) -> dic
             {
                 "line": c.line,
                 "cited_as": cited_from[:3],
-                "candidates": c.candidates,
+                # Shown lines (excerpt and groups block) with the accepted text.
+                "candidates": len(same_text),
                 "labelled": c.line in labels,
                 # Would a different line with this text have been a labelled one?
                 "label_among_candidates": any(no in labels for no in same_text),
