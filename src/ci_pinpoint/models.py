@@ -155,12 +155,17 @@ class Diagnosis(BaseModel):
 class CitationStatus(StrEnum):
     VERIFIED = "verified"
     RELOCATED = "relocated"
+    NEAREST = "nearest"
 
 
 class VerifiedCitation(BaseModel):
     line: int
     text: str
     status: CitationStatus
+    candidates: int | None = Field(
+        default=None,
+        description="For a 'nearest' citation: how many shown lines have the cited text.",
+    )
 
 
 class RejectedCitation(BaseModel):

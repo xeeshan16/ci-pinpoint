@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import gzip
 import json
 
 import pytest
 
+from ci_pinpoint.config import load_settings
 from ci_pinpoint.diagnose import (
     DiagnosisFailedError,
     DiagnosisParseError,
@@ -15,11 +17,13 @@ from ci_pinpoint.diagnose import (
 )
 from ci_pinpoint.diagnose.prompt import SYSTEM_PROMPT, build_messages, render_excerpt
 from ci_pinpoint.heuristics import build_excerpt
-from ci_pinpoint.models import Citation, CitationStatus, FailureCategory
+from ci_pinpoint.models import Citation, CitationStatus, FailureCategory, RawLog
 from ci_pinpoint.normalize import normalize
+from ci_pinpoint.pipeline import explain
 from ci_pinpoint.providers.fake import FakeChat, ScriptedChat
+from ci_pinpoint.render import render_text
 
-from .conftest import RealCase
+from .conftest import FIXTURES, RealCase
 
 LOG = "\n".join(
     [
@@ -121,6 +125,121 @@ def test_verify_citations_verified_relocated_rejected() -> None:
         "line number is outside the log",
         "line was not in the excerpt the model saw",
     ]
+
+
+REPEATED = "\n".join(
+    [
+        "Tests run: 3, Failures: 3",
+        "testA(com.acme.ATest)  Time elapsed: 0.1 s  <<< ERROR!",
+        "java.lang.IllegalStateException: unknown PII type 'pan,iban'",
+        "\tat com.acme.Registry.from(Registry.java:83)",
+        "testB(com.acme.BTest)  Time elapsed: 0.1 s  <<< ERROR!",
+        "java.lang.IllegalStateException: unknown PII type 'pan,iban'",
+        "\tat com.acme.Registry.from(Registry.java:83)",
+        "testC(com.acme.CTest)  Time elapsed: 0.1 s  <<< ERROR!",
+        "Caused by: java.lang.IllegalStateException: unknown PII type 'pan,iban' at boot",
+        "BUILD FAILURE",
+    ]
+)
+
+
+def test_a_repeated_line_cited_with_the_wrong_number_takes_the_nearest() -> None:
+    """Seen in the 2026-12-11 groups rerun: 39 of 62 rejected citations quoted a line
+    that repeats in the log, with a number that is none of its lines."""
+    log = normalize(REPEATED)
+    lines = log.by_number()
+    shown = set(range(1, 11))
+    quote = "java.lang.IllegalStateException: unknown PII type 'pan,iban'"
+    verified, rejected = verify_citations(
+        [Citation(line=7, text=quote), Citation(line=2, text=quote)], lines, shown
+    )
+    assert rejected == []
+    # Three shown lines match. L9 only contains the quote, so it does not compete
+    # with L3 and L6, which are the quote; of those, L6 is closer to L7. From L2,
+    # the nearest is L3.
+    assert [(c.line, c.status, c.candidates) for c in verified] == [
+        (6, CitationStatus.NEAREST, 3),
+        (3, CitationStatus.NEAREST, 3),
+    ]
+
+
+def test_the_nearest_rule_takes_the_closer_line_and_needs_two_shown_lines() -> None:
+    log = normalize(REPEATED)
+    lines = log.by_number()
+    frame = "at com.acme.Registry.from(Registry.java:83)"
+    verified, _ = verify_citations([Citation(line=5, text=frame)], lines, set(range(1, 11)))
+    # L4 and L7 are one and two lines away: the closer wins.
+    assert [(c.line, c.candidates) for c in verified] == [(4, 2)]
+    one, _ = verify_citations([Citation(line=5, text=frame)], lines, {5, 6, 7, 8})
+    # Only L7 is shown with the frame, so it is an ordinary relocation.
+    assert [(c.line, c.status, c.candidates) for c in one] == [(7, CitationStatus.RELOCATED, None)]
+    far, _ = verify_citations([Citation(line=10, text=frame)], lines, {1, 4, 7, 10})
+    tie_mid, _ = verify_citations(
+        [Citation(line=1, text="testB(com.acme.BTest)  Time elapsed: 0.1 s  <<< ERROR!")],
+        lines,
+        set(range(1, 11)),
+    )
+    assert [c.line for c in far] == [7]
+    # The test headers differ by one letter, so all three match fuzzily, but only L5
+    # is the quote: the exact line wins even though L2 is closer to the cited L1.
+    assert [(c.line, c.candidates) for c in tie_mid] == [(5, 3)]
+
+
+def test_a_nearest_line_that_is_already_cited_is_not_cited_twice() -> None:
+    log = normalize(REPEATED)
+    quote = "java.lang.IllegalStateException: unknown PII type 'pan,iban'"
+    verified, rejected = verify_citations(
+        [Citation(line=6, text=quote), Citation(line=7, text=quote)],
+        log.by_number(),
+        set(range(1, 11)),
+    )
+    assert [(c.line, c.status) for c in verified] == [(6, CitationStatus.VERIFIED)]
+    assert rejected == []
+
+
+def test_untrusted_lines_never_win_the_nearest_rule() -> None:
+    log = normalize(REPEATED)
+    quote = "java.lang.IllegalStateException: unknown PII type 'pan,iban'"
+    verified, _ = verify_citations(
+        [Citation(line=7, text=quote)], log.by_number(), set(range(1, 11)), frozenset({6})
+    )
+    # L6 is withheld; L9 is nearer to L7 than L3, but L3 is the quote and L9 only
+    # contains it.
+    assert [(c.line, c.status, c.candidates) for c in verified] == [(3, CitationStatus.NEAREST, 2)]
+
+
+def test_the_readme_logs_rejected_citation_now_lands_on_the_labelled_message() -> None:
+    """With the groups shown, qwen2.5:3b cited the labelled message as L2582 in eval run
+    48977681123 (2026-12-12). L2582 is a stack frame; the message is on L715 (the
+    group's cause, shown with the groups) and L2588, so the citation was rejected and
+    the README example kept only an unrelated `boom` line."""
+    message = (
+        "java.lang.IllegalArgumentException: unknown PII type 'pan,iban,email,phone'; "
+        "use pan, iban, email or phone"
+    )
+    reply = {
+        "summary": "The application fails to instantiate the PipelineRegistry.",
+        "root_cause": "An unknown PII type is configured.",
+        "citations": [
+            {"line": 430, "text": "java.lang.IllegalStateException: boom"},
+            {"line": 2582, "text": message},
+        ],
+        "category": "compile",
+        "suggested_fix": "Bind mask-pii as a list.",
+        "confidence": 0.6,
+        "explains": ["G1"],
+    }
+    path = FIXTURES / "spring-config-unknown-pii-type.log.gz"
+    raw = RawLog(text=gzip.decompress(path.read_bytes()).decode(), source="spring.log")
+    settings = load_settings(env={"CI_PINPOINT_TEST_GROUPS": "true"})
+    brief = explain(raw, settings, ScriptedChat([json.dumps(reply)]))
+    assert brief.diagnosis is not None
+    assert [(c.line, c.status, c.candidates) for c in brief.diagnosis.citations] == [
+        (430, CitationStatus.VERIFIED, None),
+        (2588, CitationStatus.NEAREST, 2),
+    ]
+    assert brief.diagnosis.rejected_citations == []
+    assert "[line number corrected: 2 shown lines match this text]" in render_text(brief)
 
 
 def test_prompt_fences_untrusted_log() -> None:

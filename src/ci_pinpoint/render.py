@@ -14,6 +14,7 @@ from ci_pinpoint.models import (
     CitationStatus,
     DiagnosisResult,
     FailureReport,
+    VerifiedCitation,
 )
 
 FORMATS = ("text", "markdown", "json")
@@ -262,13 +263,21 @@ def _frames(frames: Sequence[int]) -> str:
     )
 
 
+def _correction(c: VerifiedCitation) -> str:
+    """How the tool changed a citation's line number, if it did."""
+    if c.status is CitationStatus.RELOCATED:
+        return "  [line number corrected]"
+    if c.status is CitationStatus.NEAREST:
+        return f"  [line number corrected: {c.candidates} shown lines match this text]"
+    return ""
+
+
 def _evidence_text(d: DiagnosisResult) -> list[str]:
     """Verified citations, then the exception lines the tool added for cited frames."""
     out: list[str] = []
     if d.citations:
         for c in d.citations:
-            mark = "" if c.status is CitationStatus.VERIFIED else "  [line number corrected]"
-            out.append(f"    L{c.line:<6} {_clip(c.text, 200)}{mark}")
+            out.append(f"    L{c.line:<6} {_clip(c.text, 200)}{_correction(c)}")
     else:
         out.append("    none of the model's citations could be verified; treat with care")
     for fx in d.frame_exceptions:
