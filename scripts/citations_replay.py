@@ -10,6 +10,8 @@ reply, and reports what the current verification makes of them:
 * the share of verified citations on labelled lines, before and after;
 * the cases where an arm now cites a labelled line and did not before (or the
   reverse, which would mean the change lost evidence);
+* every newly accepted citation, with the number it was cited as, how many lines
+  matched and whether it (or another line with its text) is labelled;
 * a sanity check: every citation the log shows as verified must still verify.
 
 It measures a change to verification on the exact replies a model gave, so the
@@ -33,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from ci_pinpoint.config import Settings, load_settings
+from ci_pinpoint.diagnose import text_matches
 from ci_pinpoint.evaluation.dataset import Case, load_logchunks, load_manifest
 from ci_pinpoint.models import FailureCategory, RawLog
 from ci_pinpoint.pipeline import explain
@@ -110,6 +113,24 @@ def replay_arm(case: Case, text: str, arm: LoggedArm, settings: Settings) -> dic
     after = {c.line: str(c.status) for c in d.citations} if d else {}
     before = {no for no, _ in arm.cited}
     labels = case.label_lines
+    shown = {no: line for block in brief.excerpt for no, line in block.lines}
+    details = []
+    for c in d.citations if d else []:
+        if c.line in before:
+            continue
+        cited_from = [no for no, _, t in arm.rejected if text_matches(t, c.text)]
+        same_text = [no for no, t in shown.items() if text_matches(c.text, t)]
+        details.append(
+            {
+                "line": c.line,
+                "cited_as": cited_from[:3],
+                "candidates": c.candidates,
+                "labelled": c.line in labels,
+                # Would a different line with this text have been a labelled one?
+                "label_among_candidates": any(no in labels for no in same_text),
+                "text": c.text[:100],
+            }
+        )
     return {
         "before": sorted(before),
         "after": after,
@@ -122,6 +143,7 @@ def replay_arm(case: Case, text: str, arm: LoggedArm, settings: Settings) -> dic
         "labelled_before": sum(no in labels for no in before),
         "labelled_after": sum(no in labels for no in after),
         "labelled_accepted": sum(no in labels for no in set(after) - before),
+        "details": details,
     }
 
 
@@ -162,6 +184,14 @@ def summarise(rows: list[dict[str, Any]]) -> list[str]:
             if a["label_after"] != a["label_before"]:
                 verb = "now cites" if a["label_after"] else "LOST"
                 out.append(f"- `{r['id']}` ({arm}): {verb} a labelled line via {a['accepted']}")
+            for x in a.get("details", []):
+                mark = "labelled" if x["labelled"] else "not labelled"
+                if not x["labelled"] and x["label_among_candidates"]:
+                    mark += ", a labelled line has this text"
+                out.append(
+                    f"  - `{r['id']}` ({arm}): L{x['line']} from {x['cited_as']} "
+                    f"of {x['candidates']} ({mark}): `{x['text'].strip()}`"
+                )
             if a["lost"]:
                 out.append(
                     f"- `{r['id']}` ({arm}): logged citations no longer verified: {a['lost']}"
