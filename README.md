@@ -628,6 +628,17 @@ ci-pinpoint eval --dataset manifest --data tests/fixtures/logs   # any manifest.
 ci-pinpoint eval --diagnose 20 --provider ollama                 # also score model citations
 ```
 
+A change to how citations are checked is replayed before it ships:
+`scripts/citations_replay.py` hands the citations a groups run logged back to the current
+checks, on the same excerpts, with no model (about four minutes on CI through the `eval`
+workflow's `replay_job` input). Its first use tested taking the nearest line when a quoted
+line repeats in the log and the cited number is none of its copies (39 of the 62 citations
+rejected in run 48791347497). Replayed
+([run 49115500337](https://github.com/xeeshan16/ci-pinpoint/actions/runs/49115500337)), it
+would accept 29 more citations on LogChunks, 1 of them labelled, against 32.3% of those
+already verified, and no log would gain a labelled line, so the rejection stays
+([ADR 0012](docs/adr/0012-keep-rejecting-repeated-quotes-at-the-wrong-number.md)).
+
 Reports go to `reports/eval/eval.{md,json}` (per-log scores included). `--fail-under 0.75`
 makes it a CI gate on line recall.
 

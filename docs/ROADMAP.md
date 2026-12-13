@@ -6,16 +6,15 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Next (v0.2)
 
-- **Repeated lines cited with the wrong number.** In the complete groups rerun
-  ([eval run 48791347497](https://github.com/xeeshan16/ci-pinpoint/actions/runs/48791347497)),
-  39 of 62 rejected citations failed only because the quoted text is on several shown
-  lines and the cited number is not one of them (repeated `Caused by:` messages, Lantern's
-  repeated settings errors). On the README example on 2026-12-12 this is how the model's
-  citation of the labelled message was lost. Proposal: when every candidate contains the
-  quote, relocate to the candidate nearest the cited number, marked as corrected. Measure
-  it before merging: dispatch the `eval` workflow with `groups` (all logs, about 85 minutes)
-  on a branch and compare labelled citations and citation precision against run
-  48791347497, since it changes verification for every log.
+- **A repeated group cause cited at the wrong number.** Taking the nearest of the lines a
+  repeated quote matches was measured and not merged
+  ([ADR 0012](adr/0012-keep-rejecting-repeated-quotes-at-the-wrong-number.md)): 1 of the 29
+  citations it would accept on LogChunks is labelled. A narrower rule: accept such a quote
+  only when its text is the cause of a failing-test group the log reports (the README's
+  `unknown PII type` message is G1's cause; whether the Lantern settings errors are causes
+  is not checked yet). It was suggested by that replay, so test it on a later groups run: dispatch `eval` with
+  `replay_job` set to that run's job id and apply ADR 0012's rule.
+  *Good first issue:* `src/ci_pinpoint/diagnose/citations.py`, `scripts/citations_replay.py`.
 - **A GitHub Actions evaluation set.** LogChunks is Travis CI from 2018 to 2019; the
   GitHub Actions evidence is six hand-labelled logs. Collect 100+ public failed Actions
   logs across languages, label the root-cause lines, and publish the labels (not the
@@ -52,6 +51,10 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Done since v0.1.0
 
+- **Verification changes measured by replay** (unreleased): `scripts/citations_replay.py`
+  replays a groups job's logged citations through the current verification, with no model,
+  in about four minutes on CI. Its first use kept the "ambiguous" rejection as it is
+  ([ADR 0012](adr/0012-keep-rejecting-repeated-quotes-at-the-wrong-number.md)).
 - **Failing-test groups on by default** (unreleased): on the complete LogChunks rerun with
   qwen2.5:3b, a labelled line was cited in 21 of 33 logs with groups and 13 without (12
   gained, 4 lost, p ≈ 0.077), the largest group's cause line in 20 against 5, and frame-only

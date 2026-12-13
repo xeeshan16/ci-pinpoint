@@ -932,3 +932,51 @@ fire on this run, and the README example with groups still lacks a labelled cita
 "ambiguous elsewhere": the model quoted a line that repeats in the log and gave the wrong
 number. That is now the first roadmap item, with a measurement plan, because it changes
 citation verification for every log and needs a full rerun before it ships.
+
+## Maintenance — 2026-12-13: a repeated quote at the wrong number, measured by replay
+
+**Why.** CI was green on main in all three finished repositories. The first v0.2 item: 39
+of the 62 citations rejected in the complete groups rerun (eval run 48791347497) quoted a
+line that repeats in the log, at a number that is none of its copies; on 2026-12-12 that is
+how the README example lost its citation of the labelled message. The roadmap proposed
+taking the nearest copy and measuring it before merging, because it changes verification
+for every log.
+
+**Built on a branch** (`nearest-citations`, b5d9af2): the nearest rule (closest match
+first, then nearest to the cited number, earlier on a tie; status `nearest` with the number
+of matching lines; withheld lines never qualify), with tests on a synthetic log and on the
+README log with the citation qwen2.5:3b gave on 2026-12-12 (it would land on L2588, the
+labelled message).
+
+**Measured by replay instead of a model rerun.** A rerun takes about 85 minutes and the
+same model at temperature 0 answered the README log differently on consecutive days. The
+groups job log holds every citation each arm gave, and the excerpt and groups are
+deterministic, so `scripts/citations_replay.py` hands those citations back as the reply and
+compares. Fixing it took three rounds, each found on CI: `gh` refuses to print a job log
+(colour codes), so the workflow uses curl; the log clips texts to 160 characters, which
+made some quotes that matched no line match as prefixes (nginx-proxy, retrofit), so those
+are no longer replayed; and quotes with newlines ended the arm, dropping 7 of 62 logged
+rejections, so continuation lines now extend the citation. The decision rule was written
+into the commit message (0d1b09b) before the LogChunks result was read.
+
+**Result** ([eval run 49115500337](https://github.com/xeeshan16/ci-pinpoint/actions/runs/49115500337),
+job 150004949306 replayed through 02daf4b):
+- Without groups: rejected 48 → 21, 19 accepted, 1 labelled; labelled share of verified
+  citations 30.4% → 26.4%; logs citing a labelled line 13 → 13 of 33.
+- With groups: rejected 13 → 2, 10 accepted, 0 labelled; 34.4% → 31.0%; 21 → 21.
+- No logged verified citation lost. 1 of 29 accepted labelled (3.4%) against 62 of 192
+  already verified (32.3%). 20 of the 29 are from six Lantern logs (repeated settings-file
+  and GLib errors). In none of the 29 was another copy of the text labelled.
+
+**Decision.** The rule's third condition failed, so the nearest rule is not merged; it stays
+on the branch. ADR 0012 records why: a line that repeats is usually not the cause, and the
+rejection was filtering it. The replay script and the `eval` workflow's `replay_job` input
+are on main (256e59d), tested on two real job-log excerpts; one test checks that replaying
+through the verification that wrote a log gives back exactly the logged outcome, and on
+main the LogChunks replay did (every count equal on all 34 cases,
+[eval run 49116051548](https://github.com/xeeshan16/ci-pinpoint/actions/runs/49116051548)). The
+roadmap item is now the narrower rule (a repeated quote only when it is a failing-test
+group's cause), to be tested on a later run, since this replay suggested it.
+
+**Verified.** Locally: ruff, ruff format, mypy strict, 596 tests on main (5 new) and 600 on
+the branch. CI: see the Slack post for the run links.

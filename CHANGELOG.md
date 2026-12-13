@@ -14,6 +14,13 @@ All notable changes to this project are documented here. The format follows
   the setting is part of the cache key, so briefs cached with it off are not reused.
 
 ### Added
+- `scripts/citations_replay.py` and the `eval` workflow's `replay_job` input: the citations
+  a groups run logged are handed back to the current verification as the model's reply, on
+  the same excerpts and groups, and the report shows what it now accepts or loses, the
+  labelled share of verified citations and the logs that gain or lose a labelled line. No
+  model and about four minutes on CI, against about 85 minutes for a model rerun that also
+  varies from run to run. Its first use is ADR 0012: taking the nearest line for a quote that
+  repeats was measured and not adopted.
 - The exception a cited stack frame belongs to: when the model cites `at …` or
   `File "…"` frames but not their exception line, the brief adds that line (found by
   walking the trace; JVM, JavaScript, .NET and Python), marked as added by the tool and kept
