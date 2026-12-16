@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from ci_pinpoint.heuristics import build_excerpt, score_lines, score_text
+from ci_pinpoint.heuristics import STACK_FRAME, build_excerpt, score_lines, score_text
 from ci_pinpoint.normalize import normalize
 from ci_pinpoint.tokens import (
     clip_line,
@@ -134,6 +134,55 @@ def test_stack_frames_are_compacted() -> None:
     excerpt = build_excerpt(normalize(text), budget=2000)
     kept = [line.text for block in excerpt.blocks for line in block.lines]
     assert sum(1 for t in kept if t.startswith("\tat ")) < 10  # of 30
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "\t/usr/local/go/src/testing/testing.go:1259 +0x102",
+        "\t/home/runner/go/pkg/mod/github.com/stretchr/testify@v1.8.0/assert/"
+        "assertions.go:123 +0x1d",
+        "        \t            \t/src/sum_test.go:9",
+        "\tmain.go:12",
+    ],
+)
+def test_go_frames_are_stack_frames(line: str) -> None:
+    assert STACK_FRAME.match(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # LogChunks 560330322 (avelino/awesome-go), the labelled line.
+        "    repo_test.go:131: expected 'gqlgen' but actual is 'graphql-go'",
+        "    calc_test.go:21: Divide(1, 0) = 0, want error",
+        "    ./main.go:12:3: undefined: x",
+        "    sum_test.go:9: ",
+    ],
+)
+def test_go_test_messages_are_not_stack_frames(line: str) -> None:
+    assert not STACK_FRAME.match(line)
+
+
+def test_a_go_test_message_outscores_the_frames_around_it() -> None:
+    text = "\n".join(
+        [
+            "=== RUN   TestReadme",
+            "    repo_test.go:131: expected 'gqlgen' but actual is 'graphql-go'",
+            "--- FAIL: TestReadme (0.01s)",
+            "panic: runtime error: index out of range [3] with length 3 [recovered]",
+            "goroutine 7 [running]:",
+            "testing.tRunner.func1.2({0x5c2f60, 0xc0000a2018})",
+            "\t/usr/local/go/src/testing/testing.go:1396 +0x24e",
+            "FAIL\tgithub.com/avelino/awesome-go\t0.020s",
+        ]
+    )
+    scored = {s.line.no: s for s in score_lines(normalize(text))}
+    message, frame = scored[2], scored[7]
+    assert "stack_frame" not in message.signals
+    assert "assertion" in message.signals
+    assert "stack_frame" in frame.signals
+    assert message.score > 1.0 > frame.score
 
 
 def test_repeated_evidence_is_not_selected_twice() -> None:

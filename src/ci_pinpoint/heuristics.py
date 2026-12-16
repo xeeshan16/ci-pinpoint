@@ -126,9 +126,12 @@ BOILERPLATE = re.compile(
 WARNING = re.compile(r"\bwarn(?:ing)?\b|\bdeprecat", re.IGNORECASE)
 # A log level of WARN/INFO/DEBUG means the program itself did not treat the line as fatal.
 NON_FATAL_LEVEL = re.compile(r"(?:^|[\s\[])(?:WARN(?:ING)?|INFO|DEBUG|TRACE)(?:[\s\]:]|$)")
+# A Go frame is a path and line with nothing after it but an optional ``+0x…``
+# offset (``\t/go/pkg/mod/x@v1/y.go:12 +0x1d``). An indented ``name_test.go:131:
+# expected …`` is a test's own failure message, not a frame.
 STACK_FRAME = re.compile(
     r"^\s+at [\w.$<>/\-]+[.(]|^\s+File \"[^\"]+\", line \d+|^\s*\.\.\. \d+ more$|"
-    r"^\s+[\w./\-]+\.go:\d+|^\s+at .+:\d+:\d+\)?$"
+    r"^\s+[\w./\-@+~]+\.go:\d+(?: \+0x[0-9a-fA-F]+)?\s*$|^\s+at .+:\d+:\d+\)?$"
 )
 GENERIC_EXIT = re.compile(
     r"^Process completed with exit code \d+\.?$"  # GitHub Actions
