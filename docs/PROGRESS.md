@@ -980,3 +980,53 @@ group's cause), to be tested on a later run, since this replay suggested it.
 
 **Verified.** Locally: ruff, ruff format, mypy strict, 596 tests on main (5 new) and 600 on
 the branch. CI: see the Slack post for the run links.
+
+## Maintenance — 2026-12-16: Go test messages are not stack frames
+
+Why: CI was green on main in all three finished repositories. The top v0.2 item (a
+repeated group cause cited at the wrong number) needs a later groups run of about 85
+minutes, and ADR 0012 asks for it to be judged on a run it was not designed from. The
+next item, Go test messages matched by the frame pattern, is deterministic and was found
+on real input on 2026-12-12: awesome-go's `repo_test.go:131: expected …` lines are
+labelled failure lines that `STACK_FRAME` scored at 0.15.
+
+Built:
+
+- `scripts/frames_report.py` (f963a1c, 5ce6eb4): per language, the lines the frame pattern
+  matches and how many are labelled, with up to three examples each; with `--compare
+  REGEX`, every line two patterns classify differently and the selection's line recall at
+  one budget under both, on the logs where they disagree. CI prints the per-language
+  table on every push; the `eval` workflow's `frames_compare` input runs the comparison.
+  5 tests.
+- The fix (e100860): a Go frame is an indented path and line with nothing after it but an
+  optional `+0x…` offset. `t.Error` output (`name_test.go:131: message`) and indented
+  `./main.go:12:3: undefined: x` are no longer frames; module-cache frames with `@` in the
+  path (`testify@v1.8.0/assert/assertions.go:123 +0x1d`), which the old character class
+  missed, now are. 9 tests, 6 of which fail on the old pattern.
+
+The decision rule was written into the fix's commit message before the measurement was
+read: merge only if all-logs line recall and "failure shown" at 2,000 tokens do not drop
+and no log the patterns disagree on loses recall. It was built on a branch
+(`go-test-messages`) and measured there:
+
+- [eval run 49802075369](https://github.com/xeeshan16/ci-pinpoint/actions/runs/49802075369)
+  (`frames_compare` = the old pattern, all 773 LogChunks logs, no model): 111 lines in 23
+  logs are classified differently, all of them frames only under the old pattern, 64
+  labelled. Line recall at 2,000 tokens on those 23 logs: 48.7% with the old pattern,
+  50.2% with the new; one log changed, awesome-go 553491785, 0.06 → 0.40 (its labelled
+  `repo_test.go:131: expected …` lines). No log lost recall.
+- [CI run 49802071754](https://github.com/xeeshan16/ci-pinpoint/actions/runs/49802071754):
+  all logs 89.8% failure shown and 76.6% line recall, the same as main; dev split 71.2% →
+  71.4%; test split unchanged (78.3%, 91.6%). The README numbers stand.
+
+So the rule held and the branch was fast-forwarded onto main. What the per-language table
+shows on main ([CI run 49803697850](https://github.com/xeeshan16/ci-pinpoint/actions/runs/49803697850)):
+the labelled lines the pattern still matches are, in every example printed, real trace
+frames that LogChunks labels as part of a failure chunk (JVM, .NET, Node, Python, Rust
+backtraces, testify's `proxied_test.go:78` trace lines). The one non-frame among the
+examples is a PureScript compiler location (`at …/Coercible.purs:6:1 - 6:28 (line 6, …)`),
+matched by the JVM `at name.` branch; one line, left for now.
+
+Verified locally: ruff, ruff format, mypy strict (src and tests), 610 tests (14 new). The
+LogChunks numbers above were measured in CI only: Zenodo is not reachable from this
+sandbox.

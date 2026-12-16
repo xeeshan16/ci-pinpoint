@@ -14,6 +14,10 @@ All notable changes to this project are documented here. The format follows
   the setting is part of the cache key, so briefs cached with it off are not reused.
 
 ### Added
+- `scripts/frames_report.py`: the labelled LogChunks lines the stack-frame pattern matches,
+  per language with examples (CI prints it on every push), and with `--compare REGEX`
+  (the `eval` workflow's `frames_compare` input) the line recall under another pattern on
+  the logs the two patterns disagree on, so a pattern change is measured before it merges.
 - `scripts/citations_replay.py` and the `eval` workflow's `replay_job` input: the citations
   a groups run logged are handed back to the current verification as the model's reply, on
   the same excerpts and groups, and the report shows what it now accepts or loses, the
@@ -71,6 +75,15 @@ All notable changes to this project are documented here. The format follows
   model's pick on them (run in CI without a model and in the real-model workflow).
 
 ### Fixed
+- Go test messages were scored as stack frames. The pattern matched any indented
+  `name.go:<line>` prefix, so `repo_test.go:131: expected 'gqlgen' but actual is
+  'graphql-go'` (a labelled awesome-go line) counted at 0.15 and the groups report called
+  an answer citing it frame-only. A Go frame now has nothing after the line number but an
+  optional `+0x…` offset; module-cache paths (`testify@v1.8.0/…`) now match too. On all
+  773 LogChunks logs, 111 lines in 23 logs are no longer frames (64 labelled); line recall
+  at 2,000 tokens on those 23 logs went from 48.7% to 50.2% (one log, 0.06 to 0.40), none
+  lost any, and the headline numbers did not move (CI run 49802071754, eval run
+  49802075369).
 - The failing-test groups prompt showed fully qualified JVM test names clipped to 80
   characters, which cut off the method name of every Surefire test; it now shows
   `Class.method`, like the terminal and Markdown output (groups prompt version `groups-v2`,

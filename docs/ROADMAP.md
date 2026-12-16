@@ -24,14 +24,6 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   logs against a hosted model with a cost cap, and report citation precision/recall
   with confidence intervals, against a model-level baseline (the same model given the
   `tail` of the log instead of the selected excerpt).
-- **Go test messages are not stack frames.** The frame pattern in `heuristics.py`
-  (`STACK_FRAME`) matches any indented `name.go:<line>` prefix, so a Go test failure such
-  as `    repo_test.go:131: expected 'gqlgen' but actual is 'graphql-go'` (awesome-go,
-  LogChunks 560330322, a labelled line) is scored like a frame (×0.15), and the
-  groups report counted that answer as frame-only. Real Go frames end after the line
-  number (optionally ` +0x…`). Tighten the pattern, add tests from that log, and rerun the
-  deterministic LogChunks eval to see what it does to line recall before merging.
-  *Good first issue:* `src/ci_pinpoint/heuristics.py`, `tests/test_heuristics.py`.
 - **One diagnosis per failing-test group.** The model can now be told the groups and say
   which it explains (below, opt-in). When it leaves groups out, diagnose those separately
   (one call per group, capped), and decide from the `groups_report.py` numbers how often a
@@ -50,6 +42,12 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   clients that only speak it can connect (today the server relies on their fallback).
 
 ## Done since v0.1.0
+
+- **Go test messages are not stack frames** (unreleased): a Go frame ends after the line
+  number (optionally ` +0x…`), so `t.Error` output such as `repo_test.go:131: expected …`
+  is scored as a message again. Measured with `scripts/frames_report.py --compare` on all
+  773 LogChunks logs: 23 logs affected, none lost recall, one gained (0.06 to 0.40), and
+  the headline numbers did not move.
 
 - **Verification changes measured by replay** (unreleased): `scripts/citations_replay.py`
   replays a groups job's logged citations through the current verification, with no model,

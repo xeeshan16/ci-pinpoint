@@ -639,6 +639,13 @@ would accept 29 more citations on LogChunks, 1 of them labelled, against 32.3% o
 already verified, and no log would gain a labelled line, so the rejection stays
 ([ADR 0012](docs/adr/0012-keep-rejecting-repeated-quotes-at-the-wrong-number.md)).
 
+A change to the stack-frame pattern is measured the same way: `scripts/frames_report.py
+--compare <old regex>` (the `eval` workflow's `frames_compare` input) scores line recall
+under both patterns on the logs they disagree on. Narrowing Go frames so that `t.Error`
+output (`repo_test.go:131: expected …`) is a message again changed 23 of 773 LogChunks logs;
+none lost recall and one went from 0.06 to 0.40
+([run 49802075369](https://github.com/xeeshan16/ci-pinpoint/actions/runs/49802075369)).
+
 Reports go to `reports/eval/eval.{md,json}` (per-log scores included). `--fail-under 0.75`
 makes it a CI gate on line recall.
 
