@@ -97,5 +97,24 @@ def test_report_renders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     assert "| Go | 1 | 1 | 0 | 0 |" in md
     assert "1 lines in 1 logs are classified differently: 0 are frames only now" in md
     assert "(frame before, labelled)" in md
+    assert "Labelled lines matched" not in md  # the new pattern matches no labelled line
     data = json.loads((out / "frames.json").read_text(encoding="utf-8"))
     assert data["cases"][0]["recall"] == 1.0
+
+
+def test_labelled_examples_are_listed_per_language(tmp_path: Path) -> None:
+    script = _script()
+    rows = [
+        script.CaseFrames("Go/a/1", "Go", 3, [(1, "x"), (2, "y"), (3, "z"), (4, "w")]),
+        script.CaseFrames("Rust/b/2", "Rust", 1, [(9, "   at src/lib.rs:1")]),
+    ]
+
+    class _Dataset:
+        name = "test"
+        citation = "test data."
+        license = "MIT"
+
+    md = script.render(rows, _Dataset(), None, 2000)
+    assert "`Go/a/1` L3" in md
+    assert "`Go/a/1` L4" not in md
+    assert "`Rust/b/2` L9" in md

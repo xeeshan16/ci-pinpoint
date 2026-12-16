@@ -36,6 +36,7 @@ from ci_pinpoint.models import NormalizedLog
 from ci_pinpoint.normalize import normalize
 
 EXAMPLES = 20
+PER_LANGUAGE = 3
 
 
 @contextmanager
@@ -120,10 +121,13 @@ def render(rows: list[CaseFrames], dataset: Dataset, compare: str | None, budget
         out.append(
             f"| {lang} | {c['logs']} | {c['frames']} | {c['labelled']} | {c['logs_labelled']} |"
         )
-    labelled = [(row.id, no, text) for row in rows for no, text in row.labelled_frames]
-    if labelled:
-        out += ["", f"Labelled lines matched (first {EXAMPLES}):", ""]
-        out += [f"- `{cid}` L{no}: `{_clip(text)}`" for cid, no, text in labelled[:EXAMPLES]]
+    examples: list[str] = []
+    for lang in sorted(by_lang):
+        found = [(r.id, no, t) for r in rows if r.language == lang for no, t in r.labelled_frames]
+        examples += [f"- `{cid}` L{no}: `{_clip(text)}`" for cid, no, text in found[:PER_LANGUAGE]]
+    if examples:
+        out += ["", f"Labelled lines matched (up to {PER_LANGUAGE} per language):", ""]
+        out += examples
     if compare is not None:
         changed = [row for row in rows if row.changed]
         lines = [(row, c) for row in changed for c in row.changed]
