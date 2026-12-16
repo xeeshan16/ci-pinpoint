@@ -42,6 +42,9 @@ on:
       replay_job:
         description: id of a groups job in this repository whose logged citations to replay through this commit's verification (scripts/citations_replay.py; no model)
         default: ""
+      frames_compare:
+        description: another stack-frame regex to compare this commit's with, on the line recall of the logs they disagree on (scripts/frames_report.py; no model)
+        default: ""
 
 permissions:
   contents: read
@@ -118,6 +121,14 @@ jobs:
             "https://api.github.com/repos/${{ github.repository }}/actions/jobs/$REPLAY_JOB/logs"
           uv run python scripts/citations_replay.py reports/replay/job.log --data .data/logchunks --out reports/replay
           cat reports/replay/replay.md >> "$GITHUB_STEP_SUMMARY"
+      - name: stack-frame pattern against another one
+        if: inputs.frames_compare != ''
+        env:
+          FRAMES_COMPARE: ${{ inputs.frames_compare }}
+        run: |
+          uv run python scripts/frames_report.py --data .data/logchunks --split "${{ inputs.split }}" \
+            --compare "$FRAMES_COMPARE" --out reports/frames
+          cat reports/frames/frames.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
