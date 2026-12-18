@@ -28,9 +28,13 @@ on:
       model:
         description: Ollama chat model
         default: qwen2.5:3b
+      resume_run:
+        description: id of an earlier model-eval run whose answers to reuse (same model, settings and text shown)
+        default: ""
 
 permissions:
   contents: read
+  actions: read  # the artifacts of the run to resume
 
 env:
   LOGS: ${{ inputs.logs }}
@@ -82,11 +86,21 @@ jobs:
           fi
           for i in $(seq 1 60); do curl -sf http://localhost:11434/api/tags > /dev/null && break; sleep 1; done
           ollama pull "$MODEL"
+      - name: answers of the run to resume
+        if: inputs.resume_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: earlier
+          run-id: ${{ inputs.resume_run }}
+          github-token: ${{ github.token }}
       - name: diagnose this shard
         run: |
+          mkdir -p reports/eval
+          if [ -d earlier ]; then cat earlier/shard-*/diagnoses.jsonl > reports/eval/diagnoses.jsonl; fi
           uv run ci-pinpoint eval --fetch --data .data/logchunks --split "$SPLIT" --sample "$LOGS" \
             --budgets "$CI_PINPOINT_BUDGET_TOKENS" --diagnose "$LOGS" --diagnose-arms "$ARMS" \
-            --provider ollama --model "$MODEL" --shard "${{ matrix.shard }}/$SHARDS" --out reports/eval
+            --provider ollama --model "$MODEL" --shard "${{ matrix.shard }}/$SHARDS" --resume --out reports/eval
       - uses: actions/upload-artifact@v4
         if: always()  # a shard cut off by its time limit keeps its finished answers
         with:
