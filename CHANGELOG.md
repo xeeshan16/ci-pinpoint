@@ -14,6 +14,9 @@ All notable changes to this project are documented here. The format follows
   is compared by its raw host. Present since v0.1.0, found by the 200-log model evaluation.
 
 ### Changed
+- In `eval.json`, `diagnosis` now holds one summary per arm (`diagnosis.arms.pinpoint` is the
+  former content), and a failed diagnosis counts the tokens it used. A provider error leaves
+  the log out of the rates and is listed, instead of counting as a wrong answer.
 - Failing-test groups are shown to the model by default (`--no-test-groups` or
   `CI_PINPOINT_TEST_GROUPS=false` turns them off). On all 33 LogChunks logs with two or more
   failing tests, qwen2.5:3b cited a labelled line in 21 with groups and 13 without (eval
@@ -21,6 +24,16 @@ All notable changes to this project are documented here. The format follows
   the setting is part of the cache key, so briefs cached with it off are not reused.
 
 ### Added
+- `eval --diagnose-arms tail,grep,pinpoint,pinpoint+groups`: the same model, prompt and
+  budget on the same logs, with only the lines shown changed, so the excerpt is judged by the
+  diagnosis and not only by line recall. Reports the share of logs whose diagnosis cites a
+  labelled line, paired differences with intervals that resample repositories, and the logs
+  the arms disagree on. Answers are journaled in `<out>/diagnoses.jsonl`: `--resume` reuses
+  them, `--shard I/N` splits the sample, `--from-journal` merges shards without a model and
+  `--max-cost USD` caps the estimated cost. On 200 held-out LogChunks logs with qwen2.5:3b the
+  gain over `tail` is +9.5 points with an interval that includes zero. See ADR 0013.
+- `model-eval` workflow: that comparison on demand with a local model, over up to 20 parallel
+  jobs, able to resume an earlier run.
 - `scripts/frames_report.py`: the labelled LogChunks lines the stack-frame pattern matches,
   per language with examples (CI prints it on every push), and with `--compare REGEX`
   (the `eval` workflow's `frames_compare` input) the line recall under another pattern on

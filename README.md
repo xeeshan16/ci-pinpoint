@@ -559,20 +559,31 @@ On the six hand-labelled GitHub Actions logs (same run), the labelled root-cause
 in the excerpt for 6 of 6 logs at every budget from 500 to 4,000 tokens; `tail` shows it
 for 0 of 6 at 500 tokens and 1 of 6 at 2,000, `grep` for 1 and 5 of 6.
 
-**With a model on top** (Ollama `qwen2.5:3b` on a CPU-only GitHub runner, a deterministic
-sample of 40 test-split logs, 2,000-token budget,
-[eval run 43596658594](https://github.com/xeeshan16/ci-pinpoint/actions/runs/43596658594);
-measured before failing-test groups existed, which change the prompt only for logs with two
-or more failing tests):
+**With a model on top: does the excerpt give a better diagnosis than `tail`?** The same
+model, prompt, checks and 2,000-token budget; only the lines shown differ. 200 logs of the
+test split (a deterministic sample from 60 repositories), Ollama `qwen2.5:3b` on CPU-only
+GitHub runners at temperature 0,
+[run 50320289373](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50320289373), which
+resumed [run 50301919612](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50301919612):
 
-| verified diagnosis | cites a labelled line | citation precision | errors | mean latency | mean tokens in / out |
+| the model is shown | a labelled line was shown | **cites a labelled line** | verified diagnosis | citation precision | mean tokens in / out |
 |---|---|---|---|---|---|
-| 87.5% (35/40) | 50.0% (20/40) | 37.0% | 2 | 97.7 s | 3,068 / 423 |
+| **ci-pinpoint** (excerpt + failing-test groups, the default) | 93.5% | **53.5%** | 94.5% | 38.6% | 3,070 / 373 |
+| ci-pinpoint excerpt only | 91.5% | 53.5% | 94.5% | 38.9% | 3,057 / 372 |
+| `tail` | 66.5% | 44.0% | 92.5% | 32.9% | 3,499 / 350 |
+| `grep` | 58.0% | 38.5% | 96.0% | 23.3% | 1,779 / 300 |
 
-The right lines reach the model far more often (91.6% of logs) than a 3B model points at
-them (50%); a larger model is the obvious lever, and there is no model-level baseline (say,
-the same model given `tail`) yet. Earlier, smaller samples are in
-[docs/PROGRESS.md](docs/PROGRESS.md).
+Against `tail`: **+9.5 points, 95% interval -0.5 to +20.2** (paired, resampling
+repositories). The interval includes zero, so **this does not show that the excerpt improves
+a 3B model's diagnosis**; the rule for saying so was committed before the run. It cited a
+labelled line in 49 logs where `tail` did not, and the reverse happened in 30. Against
+`grep` it is +15.0 points (+3.4 to +26.5).
+
+Most of what is lost is lost after selection: with the excerpt, the model cited no labelled line in 80
+of the 187 logs that showed it one. Whether a larger model does better is not measured; the
+command below runs the same comparison with yours. Details are in
+[ADR 0013](docs/adr/0013-judge-the-excerpt-by-the-models-answer.md), earlier and smaller
+samples in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 Block re-ranking: `nomic-embed-text` embeddings add 0.5 to 0.9 points of line recall at
 every budget on the test split (significant but small; table above), and needed a second
@@ -626,6 +637,11 @@ ci-pinpoint eval --fetch                    # downloads LogChunks from Zenodo in
 ci-pinpoint eval --split test --budgets 500,1000,2000,4000
 ci-pinpoint eval --dataset manifest --data tests/fixtures/logs   # any manifest.json
 ci-pinpoint eval --diagnose 20 --provider ollama                 # also score model citations
+
+# Is the excerpt worth it with your model? Same logs, prompt and budget, different lines shown.
+# Stops at the cost cap; --resume reuses recorded answers, --shard 1/8 splits the sample.
+ci-pinpoint eval --split test --sample 100 --diagnose 100 --diagnose-arms pinpoint+groups,tail \
+  --provider openai --model gpt-4.1-mini --max-cost 1.00 --resume
 ```
 
 A change to how citations are checked is replayed before it ships:
@@ -699,9 +715,10 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
 
 - The public evaluation set is Travis CI logs from 2018 to 2019; the GitHub Actions
   evidence is six hand-labelled logs. Line recall says the right lines reach the model, not
-  that the model explains them well. Model-level numbers cover 40 logs with one 3B local
-  model and have no model-level baseline yet; one run of the six labelled logs cited the
-  root cause in 4 of 6 and the next in 2 of 6, so single small-model runs vary a lot.
+  that the model explains them well: on 200 logs with one 3B local model, the gain over
+  `tail` in labelled lines cited (+9.5 points) is not statistically established. Single
+  small-model runs vary: one run of the six labelled logs cited the root cause in 4 of 6 and
+  the next in 2 of 6.
 - Embedding and LLM re-ranking exist but are off by default: embeddings add under a point
   of recall on LogChunks, and an LLM re-rank costs about 30 s per call on a CPU runner and
   did not help with a 3B model.
@@ -712,8 +729,8 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
   It needs file references in the log: a failure that names no file (a timeout, a missing
   service) points at nothing, by design.
 - Failing-test groups need one of the nine supported report formats (TAP, NUnit,
-  xUnit.net, PHPUnit, Cargo and Mocha's default reporter are not read yet), and the model
-  does not see them yet. Grouping is literal: the same refused service reached through two
+  xUnit.net, PHPUnit, Cargo and Mocha's default reporter are not read yet).
+  Grouping is literal: the same refused service reached through two
   different URLs gives two groups. LogChunks labels the failure, not each test, so how
   completely tests are found is checked on fixtures and by hand, not measured.
 - Small local models are weak at the category field (2 of 6 right on the labelled logs with
@@ -742,8 +759,8 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
 
 The full list is in [docs/ROADMAP.md](docs/ROADMAP.md). The three that matter most: a
 labelled GitHub Actions evaluation set (LogChunks is Travis CI from 2018 to 2019),
-model-level evaluation at scale against hosted models with a cost cap, and one diagnosis
-per failing-test group when the causes differ.
+getting the model to cite the failure it is shown (it misses it in 80 of 187 logs), and the
+model-level comparison repeated with a larger model.
 
 ## License
 

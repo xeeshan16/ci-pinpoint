@@ -1030,3 +1030,48 @@ matched by the JVM `at name.` branch; one line, left for now.
 Verified locally: ruff, ruff format, mypy strict (src and tests), 610 tests (14 new). The
 LogChunks numbers above were measured in CI only: Zenodo is not reachable from this
 sandbox.
+
+## Maintenance — 2026-12-18: does the excerpt give a better diagnosis than tail?
+
+Why: CI was green on main in all three finished repositories. The README said there was no
+model-level baseline yet, so the tool's main claim (a better excerpt gives a better
+diagnosis) had never been tested.
+
+Built:
+
+- `evaluation/diagnosis.py` and `eval --diagnose-arms`: one model, the same logs, prompt,
+  checks and budget, four choices of lines. Journaled answers with `--resume`, `--shard`,
+  `--from-journal` and `--max-cost`. The diagnosis code moved out of `harness.py`, which now
+  has no model in it. 29 tests.
+- `.github/workflows/model-eval.yml`: the sample over parallel jobs, merged without a model
+  call. A two-log run checked it end to end first
+  ([50300620584](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50300620584)).
+
+**Found on the way: a crash on ordinary logs.** Shard 16 stopped with `ValueError: Invalid
+IPv6 URL`. The output check for planted hosts parsed every URL the model was shown, its
+pattern stopped at `]`, and so `http://[::]:80` became `http://[::`, which `urlparse`
+refuses. Any log with an IPv6 URL in the excerpt lost its diagnosis, since v0.1.0. Fixed
+with 12 tests, 10 of which fail on the old code.
+
+**Result.** The decision rule is in the message of d4ade5c, before any answer.
+[Run 50301919612](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50301919612)
+answered 189 of 200 logs;
+[run 50320289373](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50320289373) reused
+those and asked for the other 11 (the fix does not touch the prompt, and the journal key
+covers the text shown). The shipped prompt cites a labelled line in 53.5% of logs, `tail` in
+44.0%: +9.5 points, interval -0.5 to +20.2 over 60 repositories (49 logs against 30). The
+interval includes zero, so the README says the improvement is not shown. `grep`: 38.5%
+(+15.0, +3.4 to +26.5). The earlier 40-log table is replaced by this one; its 50.0%
+(20 of 40, [run 43596658594](https://github.com/xeeshan16/ci-pinpoint/actions/runs/43596658594))
+is in line with it.
+
+**What it says about the next step.** The excerpt shows a labelled line in 187 of 200 logs and
+the model cites none in 80 of those. Selection is no longer the weak part with a 3B model;
+the first roadmap item is now the model's use of the excerpt, on the dev split.
+
+Also corrected: the README still said the model does not see the failing-test groups, which
+has been the default since 2026-12-12.
+
+Verified locally: ruff, ruff format, mypy strict, 651 tests (41 new). The LogChunks numbers
+were measured in CI only: Zenodo and Ollama's model registry are not reachable from this
+sandbox.

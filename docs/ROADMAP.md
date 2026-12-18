@@ -19,11 +19,16 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   GitHub Actions evidence is six hand-labelled logs. Collect 100+ public failed Actions
   logs across languages, label the root-cause lines, and publish the labels (not the
   logs) with a fetch script, so the eval measures today's CI.
-- **Model-level evaluation at scale.** Citation accuracy is measured on 40 logs with a
-  3B local model. Add a batched, resumable `eval --diagnose` that can run hundreds of
-  logs against a hosted model with a cost cap, and report citation precision/recall
-  with confidence intervals, against a model-level baseline (the same model given the
-  `tail` of the log instead of the selected excerpt).
+- **Cite the failure that is shown.** On 200 held-out logs, qwen2.5:3b was shown a labelled
+  line in 187 and cited none in 80 of them
+  ([ADR 0013](adr/0013-judge-the-excerpt-by-the-models-answer.md)). Read the misses on the
+  *dev* split (`eval --split dev --diagnose-arms pinpoint+groups`, the journal keeps every
+  citation), sort them (symptom cited, neighbouring line, unrelated error), then try one
+  change at a time: marking the strongest lines, or a second call that picks citations.
+- **The model-level comparison with a larger model.** `eval --diagnose-arms` can run a hosted
+  model with `--max-cost` and `--resume`; only a 3B local model has been measured. It needs a
+  key, or a bigger local model on a machine with a GPU. Also run calls concurrently: today
+  one process asks one question at a time and `--shard` is the only parallelism.
 - **One diagnosis per failing-test group.** The model can now be told the groups and say
   which it explains (below, opt-in). When it leaves groups out, diagnose those separately
   (one call per group, capped), and decide from the `groups_report.py` numbers how often a
@@ -42,6 +47,12 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   clients that only speak it can connect (today the server relies on their fallback).
 
 ## Done since v0.1.0
+
+- **Model-level evaluation against a baseline** (unreleased): `eval --diagnose-arms` gives the
+  same model the excerpt, the `tail` or the `grep` lines; resumable, sharded, with a cost cap
+  and intervals over repositories. On 200 held-out logs with qwen2.5:3b a labelled line is
+  cited in 53.5% with the shipped prompt and 44.0% with `tail` (+9.5 points, interval -0.5 to
+  +20.2, not established).
 
 - **Go test messages are not stack frames** (unreleased): a Go frame ends after the line
   number (optionally ` +0x…`), so `t.Error` output such as `repo_test.go:131: expected …`

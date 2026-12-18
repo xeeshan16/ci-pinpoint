@@ -51,4 +51,5 @@ Three things make a naive comparison misleading:
   are a smoke test.
 - Line recall measures whether the right lines reach the model, not whether the model
   explains them. `--diagnose N` scores model citations on a deterministic sample; it is
-  slow on CPU, so it runs on demand rather than on every push.
+  slow on CPU, so it runs on demand rather than on every push. (Since 2026-12-18 it can also
+  compare against a model-level baseline, see ADR 0013.)
