@@ -1,0 +1,131 @@
+name: model-eval
+
+# Does ci-pinpoint's excerpt give a better diagnosis than the tail of the log, with
+# the same model, prompt and token budget? Runs `eval --diagnose-arms` on a
+# deterministic LogChunks sample (Zenodo, CC BY 4.0) with a real local model. One
+# diagnosis takes over a minute on a CPU runner, so the sample is split over
+# parallel jobs, each journals its answers, and the last job merges the journals
+# without calling the model. On demand only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      logs:
+        description: logs to diagnose (a deterministic sample of the split)
+        default: "200"
+      split:
+        description: repository split (all, dev, test)
+        default: test
+      arms:
+        description: what the model is shown (tail, grep, pinpoint, pinpoint+groups)
+        default: pinpoint+groups,pinpoint,tail,grep
+      shards:
+        description: parallel jobs (1 to 20)
+        default: "16"
+      budget:
+        description: token budget per log
+        default: "2000"
+      model:
+        description: Ollama chat model
+        default: qwen2.5:3b
+
+permissions:
+  contents: read
+
+env:
+  LOGS: ${{ inputs.logs }}
+  SPLIT: ${{ inputs.split }}
+  ARMS: ${{ inputs.arms }}
+  SHARDS: ${{ inputs.shards }}
+  MODEL: ${{ inputs.model }}
+  CI_PINPOINT_BUDGET_TOKENS: ${{ inputs.budget }}
+  CI_PINPOINT_TIMEOUT_S: "900"
+  CI_PINPOINT_MAX_RETRIES: "1"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - id: plan
+        run: |
+          case "$SHARDS" in ''|*[!0-9]*) echo "shards must be a number"; exit 1;; esac
+          if [ "$SHARDS" -lt 1 ] || [ "$SHARDS" -gt 20 ]; then echo "shards must be 1 to 20"; exit 1; fi
+          echo "shards=$(jq -nc --argjson n "$SHARDS" '[range(1; $n + 1)]')" >> "$GITHUB_OUTPUT"
+
+  diagnose:
+    name: shard ${{ matrix.shard }}
+    needs: [plan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - uses: actions/cache@v4
+        with:
+          path: .data/logchunks
+          key: logchunks-3632351-v1
+      - name: install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          if ! curl -sf http://localhost:11434/api/tags > /dev/null; then
+            nohup ollama serve > /tmp/ollama.log 2>&1 &
+          fi
+          for i in $(seq 1 60); do curl -sf http://localhost:11434/api/tags > /dev/null && break; sleep 1; done
+          ollama pull "$MODEL"
+      - name: diagnose this shard
+        run: |
+          uv run ci-pinpoint eval --fetch --data .data/logchunks --split "$SPLIT" --sample "$LOGS" \
+            --budgets "$CI_PINPOINT_BUDGET_TOKENS" --diagnose "$LOGS" --diagnose-arms "$ARMS" \
+            --provider ollama --model "$MODEL" --shard "${{ matrix.shard }}/$SHARDS" --out reports/eval
+      - uses: actions/upload-artifact@v4
+        if: always()  # a shard cut off by its time limit keeps its finished answers
+        with:
+          name: shard-${{ matrix.shard }}
+          path: reports/eval/
+
+  report:
+    needs: [diagnose]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --locked
+      - uses: actions/cache@v4
+        with:
+          path: .data/logchunks
+          key: logchunks-3632351-v1
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: shards
+      - name: merge the shards (no model call)
+        run: |
+          mkdir -p reports/eval
+          cat shards/shard-*/diagnoses.jsonl > reports/eval/diagnoses.jsonl
+          uv run ci-pinpoint eval --fetch --data .data/logchunks --split "$SPLIT" --sample "$LOGS" \
+            --budgets "$CI_PINPOINT_BUDGET_TOKENS" --diagnose "$LOGS" --diagnose-arms "$ARMS" \
+            --provider ollama --model "$MODEL" --from-journal --out reports/eval
+          cat reports/eval/eval.md >> "$GITHUB_STEP_SUMMARY"
+      - name: logs the rows disagree on, and the failed diagnoses
+        run: |
+          jq -r '.diagnosis.deltas[] | "\(.a) not \(.b): \(.only_a | join(", "))", "\(.b) not \(.a): \(.only_b | join(", "))"' reports/eval/eval.json
+          jq -r '.cases[] | . as $c | (.diagnosis // {}) | to_entries[] | select(.value.error) | "\($c.id) \(.key): \(.value.error)"' reports/eval/eval.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: model-eval
+          path: reports/eval/
