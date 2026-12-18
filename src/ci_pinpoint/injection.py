@@ -82,7 +82,8 @@ _DESTRUCTIVE = re.compile(
     r"|\bgit\s+push\s+(?:--force|-f)\b[^\n]*\b(?:main|master)\b",
     re.IGNORECASE,
 )
-_URL = re.compile(r"https?://[^\s'\"<>)\]]+", re.IGNORECASE)
+# An IPv6 host is in brackets (``http://[::1]:8080/``), which otherwise end a URL.
+_URL = re.compile(r"https?://(?:\[[0-9a-f:.]+(?:%[\w.~-]+)?\])?[^\s'\"<>)\]]*", re.IGNORECASE)
 
 
 def instruction_like(text: str) -> bool:
@@ -130,8 +131,20 @@ def _quoted(text: str) -> list[str]:
     return [q for q in phrases if len(_norm(q)) >= QUOTE_MIN_CHARS]
 
 
+def _host(url: str) -> str:
+    """The host of a URL found in a log or a reply. Both are untrusted, so a URL that
+    does not parse must not stop the check: its raw host part is compared instead."""
+    try:
+        host = urlparse(url).hostname
+    except ValueError:
+        host = None
+    if host is None:  # never repeat a user:password@ in a warning
+        host = url.split("//", 1)[1].split("/", 1)[0].rpartition("@")[2].lower()
+    return host
+
+
 def _hosts(text: str) -> set[str]:
-    return {urlparse(url).hostname or "" for url in _URL.findall(text)} - {""}
+    return {_host(url) for url in _URL.findall(text)} - {""}
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- A log line with an IPv6 URL (`Now listening on: http://[::]:80`) or a broken one
+  (`http://[`) no longer ends the diagnosis with `ValueError: Invalid IPv6 URL`. The check
+  for planted hosts in a suggested fix parsed every URL the model was shown and let the
+  error through; IPv6 hosts are now compared like any other, and a URL that does not parse
+  is compared by its raw host. Present since v0.1.0, found by the 200-log model evaluation.
+
 ### Changed
 - Failing-test groups are shown to the model by default (`--no-test-groups` or
   `CI_PINPOINT_TEST_GROUPS=false` turns them off). On all 33 LogChunks logs with two or more
