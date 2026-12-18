@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TextIO
 
 from ci_pinpoint.cache import default_cache_dir
-from ci_pinpoint.config import EMBEDDERS, PROVIDERS, ConfigError, load_settings
+from ci_pinpoint.config import EMBEDDERS, PROVIDERS, ConfigError, Settings, load_settings
 from ci_pinpoint.evaluation.dataset import (
     SPLITS,
     Dataset,
@@ -19,11 +19,23 @@ from ci_pinpoint.evaluation.dataset import (
     load_logchunks,
     load_manifest,
 )
+from ci_pinpoint.evaluation.diagnosis import (
+    ARM_NAMES,
+    DEFAULT_ARMS,
+    JOURNAL_NAME,
+    DiagnoseOptions,
+    DiagnosisRun,
+    Journal,
+    diagnosis_sample,
+    run_diagnoses,
+)
 from ci_pinpoint.evaluation.fetch import fetch_logchunks
-from ci_pinpoint.evaluation.harness import DiagnoseOptions, diagnosis_sample, run, summarise
+from ci_pinpoint.evaluation.harness import run, summarise
 from ci_pinpoint.evaluation.report import RunInfo, build_report, render_markdown, to_json
 from ci_pinpoint.evaluation.strategies import BASELINES, STRATEGY_NAMES, build_strategies
+from ci_pinpoint.pricing import price_for
 from ci_pinpoint.providers import build_chat, build_embedder
+from ci_pinpoint.providers.base import ChatModel
 from ci_pinpoint.ranking import EmbeddingRanker
 from ci_pinpoint.rerank import LLMRanker
 
@@ -55,6 +67,33 @@ def _names(value: str) -> tuple[str, ...]:
             f"unknown strategy {', '.join(unknown) or '(none)'}; use {', '.join(STRATEGY_NAMES)}"
         )
     return names
+
+
+def _arms(value: str) -> tuple[str, ...]:
+    names = tuple(dict.fromkeys(v.strip() for v in value.split(",") if v.strip()))
+    unknown = [n for n in names if n not in ARM_NAMES]
+    if unknown or not names:
+        raise argparse.ArgumentTypeError(
+            f"unknown arm {', '.join(unknown) or '(none)'}; use {', '.join(ARM_NAMES)}"
+        )
+    return names
+
+
+def _shard(value: str) -> tuple[int, int]:
+    index, _, count = value.partition("/")
+    if index.isdecimal() and count.isdecimal() and 1 <= int(index) <= int(count):
+        return int(index), int(count)
+    raise argparse.ArgumentTypeError(f"expected I/N with 1 <= I <= N, got {value!r}")
+
+
+def _positive_usd(value: str) -> float:
+    try:
+        amount = float(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"expected an amount in USD, got {value!r}") from exc
+    if not 0 < amount < float("inf"):
+        raise argparse.ArgumentTypeError("the cost cap must be a positive amount in USD")
+    return amount
 
 
 def add_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -96,6 +135,34 @@ def add_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None
         default=0,
         metavar="N",
         help="also diagnose a deterministic sample of N logs with the model",
+    )
+    ev.add_argument(
+        "--diagnose-arms",
+        type=_arms,
+        metavar="ARMS",
+        help="what the model is shown, compared on the same logs at the same budget: "
+        f"comma-separated {', '.join(ARM_NAMES)} (default: {','.join(DEFAULT_ARMS)})",
+    )
+    ev.add_argument(
+        "--resume",
+        action="store_true",
+        help=f"reuse the answers recorded in <out>/{JOURNAL_NAME} when the model, settings and "
+        "text shown are the same",
+    )
+    ev.add_argument(
+        "--from-journal",
+        action="store_true",
+        help="report only recorded answers and never call the model (e.g. to merge shards: "
+        f"concatenate their {JOURNAL_NAME} files)",
+    )
+    ev.add_argument(
+        "--shard", type=_shard, metavar="I/N", help="diagnose only part I of N of the sample"
+    )
+    ev.add_argument(
+        "--max-cost",
+        type=_positive_usd,
+        metavar="USD",
+        help="stop before a log that could take the estimated model cost of this run past USD",
     )
     ev.add_argument("--provider", choices=PROVIDERS, help="model provider for --diagnose")
     ev.add_argument("--model", help="model name for --diagnose")
@@ -141,6 +208,49 @@ def _rerank_stats(ranker: LLMRanker) -> dict[str, float]:
     }
 
 
+def _diagnose_options(
+    args: argparse.Namespace,
+    env: Mapping[str, str],
+    settings: Settings,
+    chat: ChatModel | None,
+    ranker: EmbeddingRanker | None,
+) -> DiagnoseOptions | None:
+    if args.diagnose <= 0 or chat is None:
+        used = [
+            flag
+            for flag, value in (
+                ("--diagnose-arms", args.diagnose_arms),
+                ("--resume", args.resume),
+                ("--from-journal", args.from_journal),
+                ("--shard", args.shard),
+                ("--max-cost", args.max_cost),
+            )
+            if value
+        ]
+        if used:
+            raise ConfigError(f"{', '.join(used)} needs --diagnose N")
+        return None
+    price = price_for(chat.provider, chat.model, env)
+    if args.max_cost is not None and price is None:
+        raise ConfigError(
+            f"--max-cost needs a price for {chat.model}: set CI_PINPOINT_PRICE_IN and "
+            "CI_PINPOINT_PRICE_OUT (USD per million tokens)"
+        )
+    return DiagnoseOptions(
+        chat=chat,
+        budget=settings.budget_tokens,
+        limit=args.diagnose,
+        arms=args.diagnose_arms or DEFAULT_ARMS,
+        max_output_tokens=settings.max_output_tokens,
+        repair_attempts=settings.repair_attempts,
+        ranker=ranker,
+        shard=args.shard or (1, 1),
+        price=price,
+        max_cost_usd=args.max_cost,
+        from_journal=args.from_journal,
+    )
+
+
 def run_eval(args: argparse.Namespace, env: Mapping[str, str], out: TextIO, err: TextIO) -> int:
     try:
         settings = load_settings(
@@ -165,6 +275,7 @@ def run_eval(args: argparse.Namespace, env: Mapping[str, str], out: TextIO, err:
             *(("pinpoint+llm",) if llm_ranker else ()),
         )
         strategies = build_strategies(names, ranker, llm_ranker)
+        options = _diagnose_options(args, env, settings, chat, ranker)
         dataset = _load(args, env)
         if args.sample:
             dataset = replace(dataset, cases=tuple(diagnosis_sample(dataset.cases, args.sample)))
@@ -178,25 +289,16 @@ def run_eval(args: argparse.Namespace, env: Mapping[str, str], out: TextIO, err:
     main_budget = settings.budget_tokens
     budgets = tuple(sorted({*args.budgets, main_budget}))
     log.info("evaluating", extra={"cases": len(dataset.cases), "strategies": list(names)})
-    options = (
-        DiagnoseOptions(
-            chat=chat,
-            limit=args.diagnose,
-            max_output_tokens=settings.max_output_tokens,
-            repair_attempts=settings.repair_attempts,
-            ranker=ranker,
+    results = run(dataset.cases, strategies, budgets, jobs=max(1, args.jobs))
+    diagnoses: DiagnosisRun | None = None
+    if options is not None:
+        diagnoses = run_diagnoses(
+            dataset.cases,
+            options,
+            Journal(args.out / JOURNAL_NAME),
+            resume=args.resume,
+            progress=lambda line: print(line, file=err, flush=True),
         )
-        if chat is not None and args.diagnose > 0
-        else None
-    )
-    results = run(
-        dataset.cases,
-        strategies,
-        budgets,
-        jobs=max(1, args.jobs),
-        diagnose_options=options,
-        diagnose_budget=main_budget,
-    )
     if ranker is not None and ranker.error:
         print(f"ci-pinpoint: embedder failed, ranking fell back: {ranker.error}", file=err)
     info = RunInfo(
@@ -208,11 +310,12 @@ def run_eval(args: argparse.Namespace, env: Mapping[str, str], out: TextIO, err:
         provider=chat.provider if chat and args.diagnose > 0 else None,
         model=chat.model if chat and args.diagnose > 0 else None,
         diagnose_limit=args.diagnose or None,
+        diagnose_shard="{}/{}".format(*args.shard) if args.shard else None,
         reranker=llm_ranker.model if llm_ranker else None,
         sample=args.sample,
         rerank_stats=_rerank_stats(llm_ranker) if llm_ranker else None,
     )
-    report = build_report(dataset, results, info)
+    report = build_report(dataset, results, info, diagnoses)
     markdown = render_markdown(report)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "eval.json").write_text(to_json(report), encoding="utf-8")

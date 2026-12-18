@@ -309,7 +309,8 @@ def test_cli_eval_on_manifest(tmp_path: Path) -> None:
     assert code == 0, err.getvalue()
     report = json.loads((tmp_path / "eval.json").read_text())
     assert report["settings"]["budgets"] == [500, 2000]
-    assert report["diagnosis"]["cases"] == 2
+    assert report["diagnosis"]["complete"] == 2
+    assert report["diagnosis"]["arms"]["pinpoint"]["cases"] == 2
     assert (tmp_path / "eval.md").read_text() == out.getvalue()
 
 

@@ -10,12 +10,8 @@ from typing import Any
 
 from ci_pinpoint import __version__
 from ci_pinpoint.evaluation.dataset import Dataset
-from ci_pinpoint.evaluation.harness import (
-    CaseResult,
-    paired_delta,
-    summarise,
-    summarise_diagnosis,
-)
+from ci_pinpoint.evaluation.diagnosis import DiagnosisRun, diagnosis_report
+from ci_pinpoint.evaluation.harness import CaseResult, paired_delta, summarise
 from ci_pinpoint.evaluation.strategies import BASELINES
 
 LABELS = {
@@ -25,6 +21,12 @@ LABELS = {
     "pinpoint-nofill": "ci-pinpoint, no budget fill",
     "pinpoint+emb": "ci-pinpoint + embeddings",
     "pinpoint+llm": "ci-pinpoint + LLM rerank",
+}
+ARM_LABELS = {
+    "tail": LABELS["tail"],
+    "grep": LABELS["grep"],
+    "pinpoint": "ci-pinpoint excerpt",
+    "pinpoint+groups": "ci-pinpoint excerpt + failing-test groups",
 }
 
 
@@ -38,12 +40,18 @@ class RunInfo:
     provider: str | None = None
     model: str | None = None
     diagnose_limit: int | None = None
+    diagnose_shard: str | None = None
     reranker: str | None = None
     sample: int | None = None
     rerank_stats: dict[str, float] | None = None
 
 
-def build_report(dataset: Dataset, results: Sequence[CaseResult], info: RunInfo) -> dict[str, Any]:
+def build_report(
+    dataset: Dataset,
+    results: Sequence[CaseResult],
+    info: RunInfo,
+    diagnoses: DiagnosisRun | None = None,
+) -> dict[str, Any]:
     summary = {
         name: {str(b): asdict(summarise(results, name, b)) for b in info.budgets}
         for name in info.strategies
@@ -63,7 +71,7 @@ def build_report(dataset: Dataset, results: Sequence[CaseResult], info: RunInfo)
         for b in tools[:i]
         for budget in info.budgets
     ]
-    diagnosis = summarise_diagnosis(results)
+    answers = diagnoses.scores if diagnoses else {}
     return {
         "tool": {"name": "ci-pinpoint", "version": __version__},
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -83,6 +91,7 @@ def build_report(dataset: Dataset, results: Sequence[CaseResult], info: RunInfo)
             "provider": info.provider,
             "model": info.model,
             "diagnose_limit": info.diagnose_limit,
+            "diagnose_shard": info.diagnose_shard,
             "reranker": info.reranker,
             "sample": info.sample,
         },
@@ -96,7 +105,7 @@ def build_report(dataset: Dataset, results: Sequence[CaseResult], info: RunInfo)
         "summary": summary,
         "recall_deltas": deltas,
         "variant_deltas": variants,
-        "diagnosis": asdict(diagnosis) if diagnosis else None,
+        "diagnosis": diagnosis_report(diagnoses) if diagnoses else None,
         "unlocated": [asdict(u) for u in dataset.unlocated],
         "cases": [
             {
@@ -113,7 +122,7 @@ def build_report(dataset: Dataset, results: Sequence[CaseResult], info: RunInfo)
                     name: {str(b): asdict(s) for b, s in by_budget.items()}
                     for name, by_budget in r.scores.items()
                 },
-                "diagnosis": asdict(r.diagnosis) if r.diagnosis else None,
+                "diagnosis": {arm: asdict(s) for arm, s in answers.get(r.id, {}).items()} or None,
             }
             for r in results
         ],
@@ -122,6 +131,65 @@ def build_report(dataset: Dataset, results: Sequence[CaseResult], info: RunInfo)
 
 def _pct(value: float) -> str:
     return f"{100 * value:.1f}%"
+
+
+def _diagnosis_markdown(report: dict[str, Any]) -> list[str]:
+    diag, st = report["diagnosis"], report["settings"]
+    shard = f", shard {st['diagnose_shard']}" if st.get("diagnose_shard") else ""
+    out = [
+        "",
+        f"Model diagnosis of {diag['complete']} logs ({st['provider']} / {st['model']}, budget "
+        f"{st['main_budget']}{shard}). Every row is the same model, prompt and checks; only the "
+        "lines shown differ:",
+        "",
+        "| the model is shown | cites a labelled line | a labelled line was shown "
+        "| verified diagnosis | citation precision | no usable diagnosis "
+        "| mean tokens in / out | mean latency |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for arm, s in diag["arms"].items():
+        out.append(
+            f"| {ARM_LABELS.get(arm, arm)} | {_pct(s['cited_label_rate'])} "
+            f"| {_pct(s['shown_label_rate'])} | {_pct(s['verified_rate'])} "
+            f"| {_pct(s['mean_citation_precision'])} | {s['errors']} "
+            f"| {s['mean_input_tokens']:.0f} / {s['mean_output_tokens']:.0f} "
+            f"| {s['mean_latency_s']:.1f} s |"
+        )
+    if diag["deltas"]:
+        out += [
+            "",
+            "Paired difference in logs whose diagnosis cites a labelled line (95% bootstrap "
+            "interval, resampling repositories):",
+            "",
+        ]
+    for d in diag["deltas"]:
+        interval = (
+            f"[{100 * d['low']:+.1f}, {100 * d['high']:+.1f}]"
+            if d["low"] is not None
+            else "(too few repositories for an interval)"
+        )
+        out.append(
+            f"- {ARM_LABELS.get(d['a'], d['a'])} vs {ARM_LABELS.get(d['b'], d['b'])}: "
+            f"{100 * d['mean']:+.1f} points {interval} on {d['cases']} logs, "
+            f"repositories: {d['repos']}; only the first cites one in "
+            f"{len(d['only_a'])}, only the second in {len(d['only_b'])}"
+        )
+    cost = f", estimated cost ${diag['cost_usd']:.4f}" if diag["cost_usd"] else ""
+    out += [
+        "",
+        f"This run made {diag['model_calls']} model calls ({diag['input_tokens']} tokens in, "
+        f"{diag['output_tokens']} out{cost}) and reused {diag['answers_reused']} answers "
+        "(recorded earlier, or two rows showing the same text).",
+    ]
+    missing = diag["planned"] - diag["complete"]
+    if missing:
+        out.append(
+            f"{missing} of {diag['planned']} planned logs have no answer for every row and are "
+            f"left out; provider errors: {len(diag['provider_errors'])}."
+        )
+    if diag["stopped"]:
+        out.append(f"Stopped early: {diag['stopped']}.")
+    return out
 
 
 def render_markdown(report: dict[str, Any]) -> str:
@@ -188,21 +256,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"{rr['mean_input_tokens']:.0f} / {rr['mean_output_tokens']:.0f} tokens per call "
             "(logs with fewer than two non-tail candidates need no call).",
         ]
-    diag = report.get("diagnosis")
-    if diag:
-        out += [
-            "",
-            f"Model diagnosis on a sample of {diag['cases']} logs "
-            f"({st['provider']} / {st['model']}, budget {main}):",
-            "",
-            "| verified | cites a labelled line | citation precision | errors "
-            "| mean latency | mean tokens in / out |",
-            "|---|---|---|---|---|---|",
-            f"| {_pct(diag['verified_rate'])} | {_pct(diag['cited_label_rate'])} "
-            f"| {_pct(diag['mean_citation_precision'])} | {diag['errors']} "
-            f"| {diag['mean_latency_s']:.1f} s "
-            f"| {diag['mean_input_tokens']:.0f} / {diag['mean_output_tokens']:.0f} |",
-        ]
+    if report.get("diagnosis"):
+        out += _diagnosis_markdown(report)
     out += [
         "",
         f"Labels that could not be matched to their log: {ds['unlocated']} (excluded).",

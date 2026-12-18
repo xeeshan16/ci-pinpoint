@@ -6,6 +6,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from ci_pinpoint.models import TokenUsage
 from ci_pinpoint.providers.base import ChatModel, Completion, Message
 
 
@@ -14,7 +15,8 @@ class CountingChat:
 
     ``cut_off`` counts replies that stopped at the output-token limit: a reply
     that ran away (a loop, a list of pasted lines) shows up here even when the
-    engine later kept its finished part or a repair succeeded. Safe to share
+    engine later kept its finished part or a repair succeeded. ``usage`` adds up
+    every reply's tokens, including those of diagnoses that failed. Safe to share
     between the threads of :func:`ci_pinpoint.pipeline.explain_all`.
     """
 
@@ -22,6 +24,7 @@ class CountingChat:
         self.inner = inner
         self.calls = 0
         self.cut_off = 0
+        self.usage = TokenUsage()
         self._lock = threading.Lock()
 
     @property
@@ -50,6 +53,7 @@ class CountingChat:
         )
         with self._lock:
             self.calls += 1
+            self.usage = self.usage + completion.usage
             if completion.cut_off:
                 self.cut_off += 1
         return completion

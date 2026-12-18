@@ -11,32 +11,24 @@ Per case, strategy and budget:
   it shows how much of the budget is spent on the failure itself.
 * **tokens**: the size of what is shown, and the reduction from the raw log.
 
-Optionally, the model diagnosis is scored on a deterministic sample: was it
-verified, and does it cite a labelled line?
+No model is involved here; :mod:`ci_pinpoint.evaluation.diagnosis` scores what a
+model makes of the lines.
 """
 
 from __future__ import annotations
 
-import hashlib
-import logging
 import random
 import statistics
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 
-from ci_pinpoint.diagnose import DiagnosisFailedError, diagnose
 from ci_pinpoint.evaluation.dataset import Case
 from ci_pinpoint.evaluation.strategies import PinpointStrategy, Selection, Strategy
-from ci_pinpoint.heuristics import BlockRanker, build_excerpt
 from ci_pinpoint.injection import flag_lines
 from ci_pinpoint.models import NormalizedLog
 from ci_pinpoint.normalize import normalize
-from ci_pinpoint.providers.base import ChatModel, ProviderError
-from ci_pinpoint.redact import redact_log
 from ci_pinpoint.tokens import estimate_lines_tokens
-
-log = logging.getLogger(__name__)
 
 BOOTSTRAP_SAMPLES = 2000
 BOOTSTRAP_SEED = 7
@@ -49,18 +41,6 @@ class Score:
     precision: float
     tokens: int
     shown: int
-
-
-@dataclass(frozen=True, slots=True)
-class DiagnosisScore:
-    verified: bool
-    cited_label: bool
-    citation_precision: float
-    citations: int
-    input_tokens: int
-    output_tokens: int
-    latency_s: float
-    error: str | None = None
 
 
 @dataclass(slots=True)
@@ -76,16 +56,6 @@ class CaseResult:
     instruction_like_lines: int = 0
     instruction_like_examples: list[tuple[int, str]] = field(default_factory=list)
     scores: dict[str, dict[int, Score]] = field(default_factory=dict)
-    diagnosis: DiagnosisScore | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class DiagnoseOptions:
-    chat: ChatModel
-    limit: int = 20
-    max_output_tokens: int = 1024
-    repair_attempts: int = 1
-    ranker: BlockRanker | None = None
 
 
 def score(case: Case, log_: NormalizedLog, selection: Selection) -> Score:
@@ -129,48 +99,12 @@ def _evaluate_one(args: tuple[Case, Sequence[Strategy], Sequence[int]]) -> CaseR
     return evaluate_case(*args)
 
 
-def diagnosis_sample(cases: Sequence[Case], limit: int) -> list[Case]:
-    """A deterministic, repository-spread sample: cases ordered by a hash of their id."""
-    ordered = sorted(cases, key=lambda c: hashlib.sha256(c.id.encode()).hexdigest())
-    return ordered[: max(0, limit)]
-
-
-def score_diagnosis(case: Case, budget: int, options: DiagnoseOptions) -> DiagnosisScore:
-    # The same redaction as ``explain``: line numbers are unchanged, so labels still apply.
-    log_, _ = redact_log(normalize(case.text()))
-    excerpt = build_excerpt(log_, budget, options.ranker)
-    try:
-        result = diagnose(
-            options.chat,
-            log_,
-            excerpt,
-            source=case.id,
-            max_output_tokens=options.max_output_tokens,
-            repair_attempts=options.repair_attempts,
-        )
-    except (ProviderError, DiagnosisFailedError) as exc:
-        return DiagnosisScore(False, False, 0.0, 0, 0, 0, 0.0, error=str(exc)[:300])
-    cited = [c.line for c in result.citations]
-    in_label = [no for no in cited if no in case.label_lines]
-    return DiagnosisScore(
-        verified=result.verified,
-        cited_label=bool(in_label),
-        citation_precision=round(len(in_label) / len(cited), 4) if cited else 0.0,
-        citations=len(cited),
-        input_tokens=result.usage.input_tokens,
-        output_tokens=result.usage.output_tokens,
-        latency_s=round(result.latency_s, 3),
-    )
-
-
 def run(
     cases: Sequence[Case],
     strategies: Sequence[Strategy],
     budgets: Sequence[int],
     *,
     jobs: int = 1,
-    diagnose_options: DiagnoseOptions | None = None,
-    diagnose_budget: int | None = None,
 ) -> list[CaseResult]:
     """Score every strategy on every case; model-free strategies may run in parallel."""
     parallel = jobs > 1 and all(
@@ -179,20 +113,8 @@ def run(
     work = [(case, strategies, budgets) for case in cases]
     if parallel:
         with ProcessPoolExecutor(max_workers=jobs) as pool:
-            results = list(pool.map(_evaluate_one, work, chunksize=4))
-    else:
-        results = [_evaluate_one(item) for item in work]
-    if diagnose_options is not None:
-        by_id = {r.id: r for r in results}
-        budget = diagnose_budget or max(budgets)
-        sample = diagnosis_sample(cases, diagnose_options.limit)
-        for index, case in enumerate(sample, start=1):
-            by_id[case.id].diagnosis = score_diagnosis(case, budget, diagnose_options)
-            log.info(
-                "diagnosed",
-                extra={"case": case.id, "n": index, "of": len(sample)},
-            )
-    return results
+            return list(pool.map(_evaluate_one, work, chunksize=4))
+    return [_evaluate_one(item) for item in work]
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,33 +186,4 @@ def paired_delta(
         mean=round(sum(diffs) / n, 4),
         low=round(means[int(0.025 * samples)], 4),
         high=round(means[int(0.975 * samples) - 1], 4),
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class DiagnosisSummary:
-    cases: int
-    verified_rate: float
-    cited_label_rate: float
-    mean_citation_precision: float
-    errors: int
-    mean_latency_s: float
-    mean_input_tokens: float
-    mean_output_tokens: float
-
-
-def summarise_diagnosis(results: Sequence[CaseResult]) -> DiagnosisSummary | None:
-    scored = [r.diagnosis for r in results if r.diagnosis is not None]
-    if not scored:
-        return None
-    n = len(scored)
-    return DiagnosisSummary(
-        cases=n,
-        verified_rate=round(sum(d.verified for d in scored) / n, 4),
-        cited_label_rate=round(sum(d.cited_label for d in scored) / n, 4),
-        mean_citation_precision=round(sum(d.citation_precision for d in scored) / n, 4),
-        errors=sum(1 for d in scored if d.error),
-        mean_latency_s=round(sum(d.latency_s for d in scored) / n, 2),
-        mean_input_tokens=round(sum(d.input_tokens for d in scored) / n, 1),
-        mean_output_tokens=round(sum(d.output_tokens for d in scored) / n, 1),
     )
