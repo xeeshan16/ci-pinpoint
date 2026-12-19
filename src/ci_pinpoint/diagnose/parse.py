@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import re
 from collections.abc import Iterator
 from typing import Any
@@ -11,7 +12,9 @@ from typing import Any
 from pydantic import ValidationError
 
 from ci_pinpoint.diagnose.runaway import collapse_repeats
-from ci_pinpoint.models import Diagnosis, FailureCategory
+from ci_pinpoint.models import Citation, Diagnosis, FailureCategory
+
+log = logging.getLogger(__name__)
 
 MAX_CITATIONS = 8
 FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECASE)
@@ -101,6 +104,25 @@ def _citation(item: Any) -> Any:
     return item
 
 
+def _usable_citations(items: list[Any]) -> list[Any]:
+    """Citations without the entries that cite nothing (no text, no line number).
+
+    Such an entry could never be verified, so dropping it loses no evidence, while
+    failing the reply over it loses the whole diagnosis: with qwen2.5:3b one
+    LogChunks log ended without a diagnosis twice because the fifth citation had an
+    empty text. When no entry is usable the list is kept as it is, so the repair
+    request can say what is wrong with it.
+    """
+    usable: list[Any] = []
+    for item in items:
+        with contextlib.suppress(ValidationError):
+            Citation.model_validate(item)
+            usable.append(item)
+    if usable and len(usable) < len(items):
+        log.info("citations without text or line dropped", extra={"n": len(items) - len(usable)})
+    return usable or items
+
+
 def _lift_nested(out: dict[str, Any]) -> dict[str, Any]:
     """Move fields nested one level down (e.g. citations inside root_cause) up."""
     for key in ("root_cause", "diagnosis", "analysis"):
@@ -152,7 +174,8 @@ def _normalise(data: dict[str, Any]) -> dict[str, Any]:
     if isinstance(citations, list):
         # The schema allows 8; extra citations are dropped rather than failing the
         # whole answer (they are listed most important first).
-        out["citations"] = [_citation(item) for item in citations[:MAX_CITATIONS]]
+        usable = _usable_citations([_citation(item) for item in citations])
+        out["citations"] = usable[:MAX_CITATIONS]
 
     out["confidence"] = _as_confidence(out.get("confidence"))
     culprit = out.get("culprit")

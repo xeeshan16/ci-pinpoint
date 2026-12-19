@@ -69,6 +69,40 @@ def test_parse_normalises_small_model_quirks() -> None:
     assert parse_diagnosis(_reply(confidence=90)).confidence == pytest.approx(0.9)
 
 
+GOOD = {"line": 5, "text": "Caused by: java.net.ConnectException: Connection refused"}
+
+
+@pytest.mark.parametrize(
+    "empty",
+    [
+        {"line": 7, "text": ""},
+        {"line": 7},
+        {"line": None, "text": "[INFO] BUILD FAILURE"},
+        {"line": 0, "text": "[INFO] BUILD FAILURE"},
+        "",
+        None,
+    ],
+)
+def test_one_unusable_citation_does_not_lose_the_diagnosis(empty: object) -> None:
+    d = parse_diagnosis(_reply(citations=[empty, GOOD, empty]))
+    assert [c.line for c in d.citations] == [5]
+
+
+def test_unusable_citations_do_not_take_the_place_of_usable_ones() -> None:
+    d = parse_diagnosis(_reply(citations=[*[{"line": 7, "text": ""}] * 8, GOOD]))
+    assert [c.line for c in d.citations] == [5]
+
+
+def test_a_reply_with_only_unusable_citations_is_still_repaired() -> None:
+    with pytest.raises(DiagnosisParseError, match=r"citations\.0\.text"):
+        parse_diagnosis(_reply(citations=[{"line": 7, "text": ""}]))
+    log_ = normalize(LOG)
+    chat = ScriptedChat([_reply(citations=[{"line": 7, "text": ""}]), _reply()])
+    result = diagnose(chat, log_, build_excerpt(log_, 2000), source="x")
+    assert result.attempts == 2
+    assert "citations.0.text" in chat.requests[1][-1].content
+
+
 @pytest.mark.parametrize(
     ("text", "message"),
     [
