@@ -94,7 +94,7 @@ def test_the_highest_scored_shown_lines_are_scored_like_citations(
     script: ModuleType, case: Case
 ) -> None:
     row = script.measure(case, _answer(27), "pinpoint", 2000)
-    assert 48 in row.miss.top_lines
+    assert 48 in [no for no, _ in row.miss.top_lines]
     assert row.top_hit[5]
 
 
@@ -118,3 +118,22 @@ def test_command_reads_an_eval_report(
     assert "the 3 highest-scored shown line(s)" in printed
     assert len(json.loads((tmp_path / "out" / "misses.json").read_text())) == len(entry)
     assert script.main([*argv, "--arm", "tail", "--out", str(tmp_path / "out")]) == 2
+
+
+def test_text_shown_for_many_repositories(script: ModuleType, tmp_path: Path) -> None:
+    rows = []
+    for n in range(4):
+        path = tmp_path / f"{n}.log"
+        path.write_text(
+            f"runner version 1.{n}: errors are reported by mail\n"
+            f"src/{chr(97 + n)}.c:10:5: error: unknown type name\n",
+            encoding="utf-8",
+        )
+        case = Case(str(n), path, f"o/r{n % 3}", "dev", (frozenset({2}),), None, "C")
+        rows.append(script.measure(case, _answer(1), "pinpoint", 2000))
+    common = script.common_texts(rows, 3)
+    assert [entries[0].line for entries in common.values()] == [1]
+    assert script.common_texts(rows, 4) == {}  # four logs, three repositories
+    table = script.render_common(rows, 3, 10)
+    assert "cited one in 4 of 4 logs" in table
+    assert "| 4 | 0 | 4 |" in table

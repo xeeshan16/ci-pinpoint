@@ -20,6 +20,10 @@ It also scores a citation without a model: the ``k`` shown lines with the highes
 scores. If that finds labelled lines the model leaves out, the excerpt knows more than
 it tells the model.
 
+Last, it lists text shown for many repositories. A line that half of all projects print
+is about the CI machine, not about the failure, and every token it takes is taken from
+something else; a small model may even cite it.
+
     uv run python scripts/misses_report.py --report reports/eval/eval.json \\
         --data .data/logchunks --out reports/misses
 """
@@ -30,9 +34,9 @@ import argparse
 import json
 import re
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +53,7 @@ from ci_pinpoint.heuristics import (
 )
 from ci_pinpoint.normalize import normalize
 from ci_pinpoint.redact import redact_log
+from ci_pinpoint.tokens import estimate_line_tokens
 
 NEAR = 3
 TOP_K = (1, 3, 5)
@@ -75,7 +80,18 @@ class Miss:
     labelled: list[tuple[int, str]]  # labelled lines that were shown
     cited: list[tuple[int, str]]
     summary: str | None
-    top_lines: list[int]  # the shown lines with the highest scores, best first
+    top_lines: list[tuple[int, str]]  # the shown lines with the highest scores, best first
+
+
+@dataclass(slots=True)
+class ShownText:
+    line: int
+    text: str
+    section: str
+    score: float
+    tokens: int = 0
+    labelled: bool = False
+    cited: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +103,9 @@ class Row:
     cited_label: bool
     top_hit: dict[int, bool]
     miss: Miss | None
+    repo: str = ""
+    # The shown lines by their text without numbers.
+    texts: dict[str, ShownText] = field(default_factory=dict)
 
 
 def strongest(ctx: LogContext, shown: set[int], k: int) -> list[int]:
@@ -122,6 +141,23 @@ def classify(ctx: LogContext, ask: Ask, labels: frozenset[int], cited: Sequence[
     return next((kind for kind, holds in checks.items() if holds), "not a failure line")
 
 
+def shown_texts(
+    ctx: LogContext, shown: set[int], labels: frozenset[int], cited: Sequence[int]
+) -> dict[str, ShownText]:
+    titles = {section.index: section.title for section in ctx.log.sections}
+    out: dict[str, ShownText] = {}
+    for no in sorted(shown):
+        line = ctx.scored[no].line
+        entry = out.setdefault(
+            _same(line.text),
+            ShownText(no, line.text, titles[line.section], ctx.scored[no].score),
+        )
+        entry.tokens += estimate_line_tokens(line.text)
+        entry.labelled |= no in labels
+        entry.cited |= no in cited
+    return out
+
+
 def measure(case: Case, answer: dict[str, Any], arm: str, budget: int) -> Row:
     log, _ = redact_log(normalize(case.text()))
     ctx = analyse(log)
@@ -140,7 +176,7 @@ def measure(case: Case, answer: dict[str, Any], arm: str, budget: int) -> Row:
             labelled=[(no, lines[no].text) for no in sorted(labels & shown)],
             cited=[(no, lines[no].text) for no in cited],
             summary=answer["summary"] or answer["error"],
-            top_lines=top,
+            top_lines=[(no, lines[no].text) for no in top],
         )
     return Row(
         id=case.id,
@@ -148,12 +184,52 @@ def measure(case: Case, answer: dict[str, Any], arm: str, budget: int) -> Row:
         cited_label=hit,
         top_hit={k: bool(labels & set(top[:k])) for k in TOP_K},
         miss=miss,
+        repo=case.repo,
+        texts=shown_texts(ctx, shown, labels, cited),
     )
 
 
 def _clip(text: str, limit: int = 150) -> str:
     text = " ".join(text.split()).replace("`", "'")
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def common_texts(rows: Sequence[Row], min_repos: int) -> dict[str, list[ShownText]]:
+    """Text shown for at least ``min_repos`` repositories, the most tokens first."""
+    found: dict[str, list[ShownText]] = defaultdict(list)
+    repos: dict[str, set[str]] = defaultdict(set)
+    for row in rows:
+        for key, entry in row.texts.items():
+            found[key].append(entry)
+            repos[key].add(row.repo)
+    common = {key: found[key] for key in found if key and len(repos[key]) >= min_repos}
+    return dict(sorted(common.items(), key=lambda kv: -sum(e.tokens for e in kv[1])))
+
+
+def render_common(rows: Sequence[Row], min_repos: int, limit: int) -> str:
+    common = common_texts(rows, min_repos)
+    total = sum(e.tokens for row in rows for e in row.texts.values())
+    spent = sum(e.tokens for entries in common.values() for e in entries)
+    cited = sum(any(k in common and e.cited for k, e in row.texts.items()) for row in rows)
+    labelled = sum(any(e.labelled for e in entries) for entries in common.values())
+    out = [
+        f"### Text shown for {min_repos} or more of {len({r.repo for r in rows})} repositories",
+        "",
+        f"{len(common)} lines, {100 * spent / max(1, total):.1f}% of all excerpt tokens; "
+        f"{labelled} of them are ever labelled; the model cited one in {cited} of "
+        f"{len(rows)} logs.",
+        "",
+        "| logs | labelled in | cited in | score | section | line |",
+        "|---|---|---|---|---|---|",
+    ]
+    for entries in list(common.values())[:limit]:
+        first = entries[0]
+        out.append(
+            f"| {len(entries)} | {sum(e.labelled for e in entries)} "
+            f"| {sum(e.cited for e in entries)} | {first.score:g} | {_clip(first.section, 40)} "
+            f"| L{first.line}: `{_clip(first.text, 100).replace('|', '/')}` |"
+        )
+    return "\n".join(out) + "\n"
 
 
 def render(rows: Sequence[Row], arm: str, *, details: int, lines_each: int = 4) -> str:
@@ -180,11 +256,15 @@ def render(rows: Sequence[Row], arm: str, *, details: int, lines_each: int = 4) 
     for miss in misses[:details]:
         out += ["", f"#### {miss.id}: {miss.kind}", ""]
         out.append(f"summary: {_clip(miss.summary or '', 300)}")
-        for title, found in (("labelled", miss.labelled), ("cited", miss.cited)):
+        parts = (
+            ("labelled", miss.labelled),
+            ("cited", miss.cited),
+            ("highest-scored", miss.top_lines),
+        )
+        for title, found in parts:
             out += [f"- {title} L{no}: `{_clip(text)}`" for no, text in found[:lines_each]]
             if len(found) > lines_each:
                 out.append(f"- {title}: {len(found) - lines_each} more")
-        out.append(f"- highest-scored: {', '.join(f'L{no}' for no in miss.top_lines) or 'none'}")
     return "\n".join(out) + "\n"
 
 
@@ -195,6 +275,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--arm", default="pinpoint+groups", help="the arm to read")
     parser.add_argument("--details", type=int, default=100, help="misses to print in full")
+    parser.add_argument("--min-repos", type=int, default=5, help="for the common-text table")
+    parser.add_argument("--common", type=int, default=60, help="common lines to print")
     parser.add_argument("--out", type=Path, default=Path("reports/misses"))
     args = parser.parse_args(argv)
     try:
@@ -218,7 +300,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     (args.out / "misses.json").write_text(
         json.dumps([asdict(row) for row in rows], indent=1), encoding="utf-8"
     )
-    print(render(rows, args.arm, details=args.details), end="")
+    print(render(rows, args.arm, details=args.details))
+    print(render_common(rows, args.min_repos, args.common), end="")
     return 0
 
 
