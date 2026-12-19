@@ -280,3 +280,43 @@ def test_fill_keeps_walking_back_past_folded_runs() -> None:
     }
     assert 70 in folded
     assert 10 in excerpt.line_numbers()  # reached the lines before the repeated run
+
+
+# As in LogChunks' Travis logs: 91 of the 189 dev-split excerpts showed these lines.
+SUDO_DUMP = [
+    "Sudo version 1.8.9p5",
+    "Configure options: --prefix=/usr --with-all-insults --with-timeout=15 --with-password-timeout=0",
+    "Visudo will honor the EDITOR environment variable",
+    "Authentication timestamp timeout: 15.0 minutes",
+    "Password prompt timeout: 0.0 minutes",
+    "Number of tries to enter a password: 3",
+]
+
+
+def _travis(preamble_fold: str) -> str:
+    return "\n".join(
+        [
+            f"travis_fold:start:{preamble_fold}\r\x1b[0K\x1b[33;1mBuild system information\x1b[0m\r",
+            *SUDO_DUMP,
+            f"travis_fold:end:{preamble_fold}\r\x1b[0K\r",
+            "travis_time:start:bb\r\x1b[0K$ make test\r",
+            *[f"compiled unit {chr(97 + i)}" for i in range(26)],
+            "src/app.c:10:5: error: unknown type name 'sizet'",
+            "travis_time:end:bb:start=1,finish=2,duration=1\r\x1b[0K\r",
+            '\x1b[31;1mThe command "make test" exited with 2.\x1b[0m\r',
+        ]
+    )
+
+
+@pytest.mark.parametrize("fold", ["system_info", "worker_info"])
+def test_travis_machine_information_is_not_shown(fold: str) -> None:
+    log = normalize(_travis(fold))
+    shown = [line.text for block in build_excerpt(log, 2000).blocks for line in block.lines]
+    assert not set(SUDO_DUMP) & set(shown)
+    assert "src/app.c:10:5: error: unknown type name 'sizet'" in shown
+
+
+def test_a_timeout_in_a_travis_install_fold_is_still_shown() -> None:
+    log = normalize(_travis("install"))
+    shown = [line.text for block in build_excerpt(log, 2000).blocks for line in block.lines]
+    assert "Password prompt timeout: 0.0 minutes" in shown

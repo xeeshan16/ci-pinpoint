@@ -144,7 +144,10 @@ LOW_VALUE_SECTION = re.compile(
     r"Secret source|Prepare workflow|Post |Cleaning up orphan|Complete job|"
     r"Getting Git version|Temporarily overriding|Adding repository directory|Disabling automatic|"
     r"Setting up auth|Fetching the repository|Determining the checkout|Checking out the ref|"
-    r"Initializing the repository|Download action repository|Getting action download info)",
+    r"Initializing the repository|Download action repository|Getting action download info|"
+    # Travis CI's folds about the build machine. ``sudo -V`` there prints lines such as
+    # "Password prompt timeout: 0.0 minutes", the same in every project's log.
+    r"(?:worker|system)_info$)",
     re.IGNORECASE,
 )
 
