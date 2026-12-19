@@ -31,6 +31,10 @@ on:
       resume_run:
         description: id of an earlier model-eval run whose answers to reuse (same model, settings and text shown)
         default: ""
+      report_only:
+        description: only report the answers of resume_run again, without a model
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -62,6 +66,7 @@ jobs:
   diagnose:
     name: shard ${{ matrix.shard }}
     needs: [plan]
+    if: ${{ !inputs.report_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 170
     strategy:
@@ -126,6 +131,8 @@ jobs:
         with:
           pattern: shard-*
           path: shards
+          run-id: ${{ inputs.report_only && inputs.resume_run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: merge the shards (no model call)
         run: |
           mkdir -p reports/eval
@@ -138,6 +145,13 @@ jobs:
         run: |
           jq -r '.diagnosis.deltas[] | "\(.a) not \(.b): \(.only_a | join(", "))", "\(.b) not \(.a): \(.only_b | join(", "))"' reports/eval/eval.json
           jq -r '.cases[] | . as $c | (.diagnosis // {}) | to_entries[] | select(.value.error) | "\($c.id) \(.key): \(.value.error)"' reports/eval/eval.json
+      - name: why a shown failure was not cited (no model call)
+        if: contains(inputs.arms, 'pinpoint')
+        run: |
+          arm=pinpoint
+          case "$ARMS" in *pinpoint+groups*) arm=pinpoint+groups;; esac
+          uv run python scripts/misses_report.py --report reports/eval/eval.json --arm "$arm" \
+            --data .data/logchunks --out reports/eval | tee reports/eval/misses.md
       - uses: actions/upload-artifact@v4
         if: always()
         with:
