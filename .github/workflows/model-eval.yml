@@ -17,7 +17,7 @@ on:
         description: repository split (all, dev, test)
         default: test
       arms:
-        description: what the model is shown (tail, grep, pinpoint, pinpoint+groups, pinpoint+groups+pointers)
+        description: what the model is shown (tail, grep, pinpoint, pinpoint+groups)
         default: pinpoint+groups,pinpoint,tail,grep
       shards:
         description: parallel jobs (1 to 20)

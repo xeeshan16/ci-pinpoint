@@ -99,7 +99,6 @@ class Excerpt:
     tokens: int
     budget: int
     candidates: int
-    strongest: tuple[int, ...] = ()  # the shown lines with the highest scores, best first
 
     def line_numbers(self) -> set[int]:
         return {line.no for block in self.blocks for line in block.lines}

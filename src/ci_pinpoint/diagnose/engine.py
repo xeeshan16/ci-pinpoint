@@ -147,7 +147,6 @@ def diagnose(
     repair_attempts: int = 1,
     changes: ChangesPrompt | None = None,
     groups: GroupsPrompt | None = None,
-    point_at_strongest: bool = False,
 ) -> DiagnosisResult:
     flagged = flag_lines(line for block in excerpt.blocks for line in block.lines)
     if flagged:
@@ -163,9 +162,6 @@ def diagnose(
         flagged=flagged,
         changes=changes.text if changes and changes.ids else None,
         groups=groups.text if groups else None,
-        pointers=(
-            [no for no in excerpt.strongest if no not in flagged] if point_at_strongest else ()
-        ),
     )
     with_changes = bool(changes and changes.ids)
     schema = CHANGES_SCHEMA if with_changes else DIAGNOSIS_SCHEMA
