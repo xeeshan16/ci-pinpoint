@@ -285,7 +285,7 @@ def test_fill_keeps_walking_back_past_folded_runs() -> None:
 # As in LogChunks' Travis logs: 91 of the 189 dev-split excerpts showed these lines.
 SUDO_DUMP = [
     "Sudo version 1.8.9p5",
-    "Configure options: --prefix=/usr --with-all-insults --with-timeout=15 --with-password-timeout=0",
+    "Configure options: --prefix=/usr --with-timeout=15 --with-password-timeout=0",
     "Visudo will honor the EDITOR environment variable",
     "Authentication timestamp timeout: 15.0 minutes",
     "Password prompt timeout: 0.0 minutes",
@@ -296,7 +296,7 @@ SUDO_DUMP = [
 def _travis(preamble_fold: str) -> str:
     return "\n".join(
         [
-            f"travis_fold:start:{preamble_fold}\r\x1b[0K\x1b[33;1mBuild system information\x1b[0m\r",
+            f"travis_fold:start:{preamble_fold}\r\x1b[0KBuild system information\r",
             *SUDO_DUMP,
             f"travis_fold:end:{preamble_fold}\r\x1b[0K\r",
             "travis_time:start:bb\r\x1b[0K$ make test\r",

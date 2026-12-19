@@ -21,6 +21,10 @@ PROMPT_VERSION = "diagnose-v5"
 # The prompt when the diff of the built change is shown too (``--diff``/``--diff-base``).
 CHANGES_PROMPT_VERSION = "diagnose-v5+changes-v2"
 
+# Part of the question only when the strongest lines are named (an experiment, see
+# ``eval --diagnose-arms``).
+POINTERS_PROMPT_VERSION = "pointers-v1"
+
 CITATION_CHARS = 120
 MAX_CITATIONS_ASKED = 5
 
@@ -314,6 +318,19 @@ def untrusted_note(flagged: Iterable[int]) -> str:
     )
 
 
+def pointers_note(lines: Iterable[int]) -> str:
+    """Names the lines with the strongest failure patterns. Numbers only: no log text
+    is repeated outside the fence."""
+    listed = ", ".join(f"L{no}" for no in lines)
+    if not listed:
+        return ""
+    return (
+        f"\n\nA text search found the strongest failure patterns on {listed}. That is a hint, "
+        "not proof: read these lines first, and cite the lines that state the cause, whether "
+        "or not they are listed here."
+    )
+
+
 def build_messages(
     excerpt: Excerpt,
     *,
@@ -324,6 +341,7 @@ def build_messages(
     flagged: Iterable[int] = (),
     changes: str | None = None,
     groups: str | None = None,
+    pointers: Iterable[int] = (),
 ) -> list[Message]:
     fence = fence or new_fence()
     # Source, job and step names come from the CI API or the user; still defuse them.
@@ -345,6 +363,7 @@ def build_messages(
         + untrusted_note(flagged)
         + tests
         + changed
+        + pointers_note(pointers)
         + f"\n\n{ask}. Reply with the JSON object only."
     )
     return [

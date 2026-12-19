@@ -166,6 +166,7 @@ MIN_RUN = 3  # fold runs of at least this many same-template lines
 FILL_MIN_TOKENS = 24  # don't bother filling a smaller leftover budget
 FILL_SIGNAL = "failed_step_context"
 FILL_LOOKBACK = 8  # consider lines worth up to this many budgets before folding
+MAX_STRONGEST = 3  # shown lines named as the strongest candidates
 
 
 def score_text(text: str) -> tuple[float, tuple[str, ...]]:
@@ -494,6 +495,18 @@ def _fill(chosen: list[Block], ctx: LogContext, budget: int, used: int) -> int:
     return used
 
 
+def _strongest(chosen: Sequence[Block], ctx: LogContext) -> tuple[int, ...]:
+    """The shown evidence lines with the highest scores, one per message template."""
+    seeds = [
+        ctx.scored[line.no] for block in chosen for line in block.lines if ctx.is_seed(line.no)
+    ]
+    seeds.sort(key=lambda s: (-s.score, s.line.no))
+    best: dict[int, int] = {}
+    for s in seeds:
+        best.setdefault(ctx.cluster(s.line.no), s.line.no)
+    return tuple(best.values())[:MAX_STRONGEST]
+
+
 def select_blocks(
     blocks: Sequence[Block], ctx: LogContext, budget: int, *, fill: bool = True
 ) -> Excerpt:
@@ -544,7 +557,13 @@ def select_blocks(
     if fill:
         used = _fill(chosen, ctx, budget, used)
     chosen.sort(key=lambda b: b.start)
-    return Excerpt(blocks=tuple(chosen), tokens=used, budget=budget, candidates=len(blocks))
+    return Excerpt(
+        blocks=tuple(chosen),
+        tokens=used,
+        budget=budget,
+        candidates=len(blocks),
+        strongest=_strongest(chosen, ctx),
+    )
 
 
 def build_excerpt(

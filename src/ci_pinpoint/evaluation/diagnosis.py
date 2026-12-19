@@ -9,7 +9,9 @@ the lines it is shown differ (an *arm*):
 * ``pinpoint``: ci-pinpoint's excerpt;
 * ``pinpoint+groups``: the same plus the failing-test groups, the prompt
   ``explain`` sends by default. It differs from ``pinpoint`` only on logs that
-  report two or more failing tests.
+  report two or more failing tests;
+* ``pinpoint+groups+pointers``: the same plus the numbers of the (up to three)
+  shown lines with the highest scores, named after the log.
 
 Every arm goes through the same redaction, fencing, schema, repair and citation
 checks, so a difference between arms comes from the lines alone. The score is
@@ -42,7 +44,11 @@ from typing import Any
 
 from ci_pinpoint.diagnose import DiagnosisFailedError, diagnose
 from ci_pinpoint.diagnose.groups import GROUPS_PROMPT_VERSION, GroupsPrompt, groups_prompt
-from ci_pinpoint.diagnose.prompt import PROMPT_VERSION, render_excerpt
+from ci_pinpoint.diagnose.prompt import (
+    POINTERS_PROMPT_VERSION,
+    PROMPT_VERSION,
+    render_excerpt,
+)
 from ci_pinpoint.evaluation.dataset import Case
 from ci_pinpoint.evaluation.strategies import GrepStrategy, Strategy, TailStrategy
 from ci_pinpoint.failures import failure_report
@@ -57,7 +63,7 @@ from ci_pinpoint.redact import redact_log
 log = logging.getLogger(__name__)
 
 BASELINE_ARMS = ("tail", "grep")
-ARM_NAMES = (*BASELINE_ARMS, "pinpoint", "pinpoint+groups")
+ARM_NAMES = (*BASELINE_ARMS, "pinpoint", "pinpoint+groups", "pinpoint+groups+pointers")
 DEFAULT_ARMS = ("pinpoint",)
 JOURNAL_NAME = "diagnoses.jsonl"
 BOOTSTRAP_SAMPLES = 2000
@@ -139,6 +145,7 @@ class Ask:
 
     excerpt: Excerpt
     groups: GroupsPrompt | None = None
+    pointers: bool = False  # name the excerpt's strongest lines in the question
 
     def shown(self) -> set[int]:
         return self.excerpt.line_numbers() | set(self.groups.lines if self.groups else ())
@@ -155,12 +162,12 @@ def build_asks(
             asks[arm] = Ask(excerpt_of(log_, TailStrategy(), budget))
         elif arm == "grep":
             asks[arm] = Ask(excerpt_of(log_, GrepStrategy(), budget))
-        elif arm in ("pinpoint", "pinpoint+groups"):
+        elif arm in ARM_NAMES:
             own = own or build_excerpt(log_, budget, ranker)
             groups = None
-            if arm == "pinpoint+groups":
+            if arm != "pinpoint":
                 groups = groups_prompt(failure_report(log_), log_.by_number())
-            asks[arm] = Ask(own, groups)
+            asks[arm] = Ask(own, groups, pointers=arm.endswith("+pointers"))
         else:
             raise ValueError(f"unknown arm {arm!r}; use {', '.join(ARM_NAMES)}")
     return asks
@@ -168,7 +175,7 @@ def build_asks(
 
 def ask_key(case: Case, ask: Ask, options: DiagnoseOptions) -> str:
     """Identifies an answer: the same key means the model was asked the same question."""
-    parts = {
+    parts: dict[str, Any] = {
         "case": case.id,
         "provider": options.chat.provider,
         "model": options.chat.model,
@@ -179,6 +186,8 @@ def ask_key(case: Case, ask: Ask, options: DiagnoseOptions) -> str:
         "excerpt": render_excerpt(ask.excerpt),
         "groups": ask.groups.text if ask.groups else None,
     }
+    if ask.pointers and ask.excerpt.strongest:  # no strongest lines: the same question
+        parts["pointers"] = [POINTERS_PROMPT_VERSION, *ask.excerpt.strongest]
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:24]
 
 
@@ -236,6 +245,7 @@ def _score(
             max_output_tokens=options.max_output_tokens,
             repair_attempts=options.repair_attempts,
             groups=ask.groups,
+            point_at_strongest=ask.pointers,
         )
     except DiagnosisFailedError as exc:
         used = chat.usage - before

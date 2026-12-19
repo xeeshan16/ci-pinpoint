@@ -17,7 +17,7 @@ on:
         description: repository split (all, dev, test)
         default: test
       arms:
-        description: what the model is shown (tail, grep, pinpoint, pinpoint+groups)
+        description: what the model is shown (tail, grep, pinpoint, pinpoint+groups, pinpoint+groups+pointers)
         default: pinpoint+groups,pinpoint,tail,grep
       shards:
         description: parallel jobs (1 to 20)
@@ -148,10 +148,10 @@ jobs:
       - name: why a shown failure was not cited (no model call)
         if: contains(inputs.arms, 'pinpoint')
         run: |
-          arm=pinpoint
-          case "$ARMS" in *pinpoint+groups*) arm=pinpoint+groups;; esac
-          uv run python scripts/misses_report.py --report reports/eval/eval.json --arm "$arm" \
-            --data .data/logchunks --out reports/eval | tee reports/eval/misses.md
+          for arm in $(echo "$ARMS" | tr ',' '\n' | grep pinpoint); do
+            uv run python scripts/misses_report.py --report reports/eval/eval.json --arm "$arm" \
+              --data .data/logchunks --out "reports/misses/$arm" | tee -a reports/eval/misses.md
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

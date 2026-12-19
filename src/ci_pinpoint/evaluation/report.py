@@ -27,6 +27,7 @@ ARM_LABELS = {
     "grep": LABELS["grep"],
     "pinpoint": "ci-pinpoint excerpt",
     "pinpoint+groups": "ci-pinpoint excerpt + failing-test groups",
+    "pinpoint+groups+pointers": "the same + the numbers of its strongest lines",
 }
 
 
