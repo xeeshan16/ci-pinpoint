@@ -469,7 +469,8 @@ flowchart LR
 8. **Group failing tests.** Test reports in nine formats are read from the redacted log;
    each failing test gets its cause line (the last `Caused by:`, the final exception of a
    traceback, or the first message), and tests whose masked causes match form a group.
-   No model; the excerpt and the prompt do not change.
+   No model is needed for this; the excerpt does not change, and when two or more tests fail
+   the largest groups are added to the question.
 
 Design decisions are recorded in [docs/adr](docs/adr).
 
@@ -528,32 +529,34 @@ see [ADR 0003](docs/adr/0003-evaluation-equal-budgets-aligned-labels-repository-
 the caveat). Every strategy gets the same token budget, counted the same way. No chat model
 is involved in this part: it measures what the model gets to see.
 
-Measured at the release code (commit `51ee26b`; selection is unchanged in v0.1.0),
-deterministic, in [CI run 43431753783](https://github.com/xeeshan16/ci-pinpoint/actions/runs/43431753783);
-the embeddings row (Ollama on a CPU runner) and the by-budget table come from
-[eval run 43596658594](https://github.com/xeeshan16/ci-pinpoint/actions/runs/43596658594) at
-the same commit, which reproduced the other rows exactly:
+Measured at commit `8759acf`, deterministic, in
+[CI run 50499601566](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50499601566) and
+(by budget) [eval run 50501244581](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50501244581).
+The two v0.1.0 rows are from
+[eval run 43596658594](https://github.com/xeeshan16/ci-pinpoint/actions/runs/43596658594)
+(commit `51ee26b`, whose selection v0.1.0 shipped; embeddings with Ollama on a CPU runner):
 
 | strategy (2,000-token budget) | failure shown | line recall | whole failure shown | mean tokens used |
 |---|---|---|---|---|
 | `tail` (last lines that fit) | 69.7% | 64.5% | 60.8% | 1,983 |
 | `grep -iE 'error\|fail'` (last matches that fit) | 56.5% | 18.5% | 5.1% | 757 |
-| ci-pinpoint, scored blocks only (no budget fill) | 81.5% | 60.5% | 42.3% | 895 |
-| **ci-pinpoint** (default) | **91.6%** | **78.3%** | **64.9%** | 1,613 |
-| ci-pinpoint + `nomic-embed-text` embeddings | 93.3% | 79.0% | 65.1% | 1,613 |
+| ci-pinpoint, scored blocks only (no budget fill) | 81.5% | 60.5% | 42.3% | 763 |
+| **ci-pinpoint** (default) | **92.0%** | **78.8%** | **65.2%** | 1,552 |
+| ci-pinpoint v0.1.0 | 91.6% | 78.3% | 64.9% | 1,613 |
+| ci-pinpoint v0.1.0 + `nomic-embed-text` embeddings | 93.3% | 79.0% | 65.1% | 1,613 |
 
-ci-pinpoint vs tail, paired difference in line recall: **+13.8 points** (95% bootstrap
-interval +10.4 to +17.2). By budget, on the same 584 logs:
+ci-pinpoint vs tail, paired difference in line recall: **+14.2 points** (95% bootstrap
+interval +10.8 to +17.7). By budget, on the same 584 logs:
 
 | line recall | 500 tokens | 1,000 | 2,000 | 4,000 |
 |---|---|---|---|---|
 | `tail` | 38.5% | 51.9% | 64.5% | 75.0% |
 | `grep` | 12.5% | 14.1% | 18.5% | 19.0% |
-| **ci-pinpoint** | **53.0%** | **68.9%** | **78.3%** | **83.5%** |
+| **ci-pinpoint** | **55.1%** | **71.2%** | **78.8%** | **83.7%** |
 
-Across all 773 logs: line recall 76.6% vs 65.6% for tail (+11.0, interval +8.1 to +13.9).
+Across all 773 logs: line recall 77.0% vs 65.6% for tail (+11.4, interval +8.5 to +14.3).
 On the 189-log dev split the gain over tail at 2,000 tokens is smaller and not significant
-(+2.3 points, interval -2.5 to +7.1), though larger at 500 tokens (56.2% vs 49.7%).
+(+2.7 points, interval -2.0 to +7.4), though larger at 500 tokens (58.8% vs 49.7%).
 
 On the six hand-labelled GitHub Actions logs (same run), the labelled root-cause line is
 in the excerpt for 6 of 6 logs at every budget from 500 to 4,000 tokens; `tail` shows it
@@ -563,25 +566,30 @@ for 0 of 6 at 500 tokens and 1 of 6 at 2,000, `grep` for 1 and 5 of 6.
 model, prompt, checks and 2,000-token budget; only the lines shown differ. 200 logs of the
 test split (a deterministic sample from 60 repositories), Ollama `qwen2.5:3b` on CPU-only
 GitHub runners at temperature 0,
-[run 50320289373](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50320289373), which
-resumed [run 50301919612](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50301919612):
+[run 50498962631](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50498962631) at
+commit `8759acf` (answers to prompts that had not changed were reused from earlier runs):
 
 | the model is shown | a labelled line was shown | **cites a labelled line** | verified diagnosis | citation precision | mean tokens in / out |
 |---|---|---|---|---|---|
-| **ci-pinpoint** (excerpt + failing-test groups, the default) | 93.5% | **53.5%** | 94.5% | 38.6% | 3,070 / 373 |
-| ci-pinpoint excerpt only | 91.5% | 53.5% | 94.5% | 38.9% | 3,057 / 372 |
+| **ci-pinpoint** (excerpt + failing-test groups, the default) | 94.0% | **58.5%** | 95.0% | 44.1% | 2,994 / 366 |
+| ci-pinpoint excerpt only | 92.0% | 58.5% | 95.0% | 44.4% | 2,980 / 365 |
 | `tail` | 66.5% | 44.0% | 92.5% | 32.9% | 3,499 / 350 |
 | `grep` | 58.0% | 38.5% | 96.0% | 23.3% | 1,779 / 300 |
 
-Against `tail`: **+9.5 points, 95% interval -0.5 to +20.2** (paired, resampling
-repositories). The interval includes zero, so **this does not show that the excerpt improves
-a 3B model's diagnosis**; the rule for saying so was committed before the run. It cited a
-labelled line in 49 logs where `tail` did not, and the reverse happened in 30. Against
-`grep` it is +15.0 points (+3.4 to +26.5).
+Against `tail`: **+14.5 points, 95% interval +4.4 to +25.4** (paired, resampling
+repositories). **Read that as promising, not as established**: it is the second run on the
+same 200 logs. The first, before the excerpt stopped showing Travis's machine details, gave
+53.5% against 44.0% (+9.5, -0.5 to +20.2, [run 50320289373](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50320289373)),
+which includes zero, and looking again until an interval clears zero proves nothing. That
+was written down before the second run
+([ADR 0014](docs/adr/0014-read-the-misses-before-changing-the-prompt.md)); the 384 held-out
+logs outside this sample are kept for the confirmation. One difference from real use: the
+evaluation does not tell the model which steps failed, which `explain` does.
 
-Most of what is lost is lost after selection: with the excerpt, the model cited no labelled line in 80
-of the 187 logs that showed it one. Whether a larger model does better is not measured; the
-command below runs the same comparison with yours. Details are in
+Most of what is lost is lost after selection: with the excerpt, the model cited no labelled line in 71
+of the 188 logs that showed it one, most often because it cited another error.
+`scripts/misses_report.py` sorts and prints those cases. Whether a larger model does better
+is not measured; the command below runs the same comparison with yours. The method is in
 [ADR 0013](docs/adr/0013-judge-the-excerpt-by-the-models-answer.md), earlier and smaller
 samples in [docs/PROGRESS.md](docs/PROGRESS.md).
 
@@ -716,7 +724,8 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
 - The public evaluation set is Travis CI logs from 2018 to 2019; the GitHub Actions
   evidence is six hand-labelled logs. Line recall says the right lines reach the model, not
   that the model explains them well: on 200 logs with one 3B local model, the gain over
-  `tail` in labelled lines cited (+9.5 points) is not statistically established. Single
+  `tail` in labelled lines cited (+14.5 points) comes from a second look at the same logs
+  and still has to be confirmed on fresh ones. Single
   small-model runs vary: one run of the six labelled logs cited the root cause in 4 of 6 and
   the next in 2 of 6.
 - Embedding and LLM re-ranking exist but are off by default: embeddings add under a point
@@ -759,8 +768,8 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
 
 The full list is in [docs/ROADMAP.md](docs/ROADMAP.md). The three that matter most: a
 labelled GitHub Actions evaluation set (LogChunks is Travis CI from 2018 to 2019),
-getting the model to cite the failure it is shown (it misses it in 80 of 187 logs), and the
-model-level comparison repeated with a larger model.
+confirming the gain over `tail` on the held-out logs outside the first sample, and getting the model to
+cite the failure it is shown (it misses it in 71 of 188 logs).
 
 ## License
 

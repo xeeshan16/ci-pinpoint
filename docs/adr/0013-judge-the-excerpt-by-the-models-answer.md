@@ -1,6 +1,7 @@
 # ADR 0013: Judge the excerpt by the model's answer, not only by what it shows
 
-- Status: accepted
+- Status: accepted; the numbers were measured again after the excerpt changed, see
+  [ADR 0014](0014-read-the-misses-before-changing-the-prompt.md)
 - Date: 2026-12-18
 
 ## Context

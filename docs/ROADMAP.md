@@ -6,6 +6,15 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Next (v0.2)
 
+- **Ask the evaluation's question the way `explain` asks it, then confirm the gain over
+  `tail` on fresh logs.** `explain` tells the model which steps reported an error;
+  `eval --diagnose` does not, so the model-level numbers measure a slightly harder question.
+  Pass the failed steps in every arm, check on dev that it does not hurt, then run the
+  shipped prompt against `tail` once on the 384 held-out logs outside the first sample (it is
+  ordered by hash, so the run needs a way to skip 200). Leave out, or report apart, the logs
+  with several failing tests: ADR 0010 already diagnosed those. The +14.5 points
+  on the first 200 logs are from a second look and do not count as established
+  ([ADR 0014](adr/0014-read-the-misses-before-changing-the-prompt.md)).
 - **A repeated group cause cited at the wrong number.** Taking the nearest of the lines a
   repeated quote matches was measured and not merged
   ([ADR 0012](adr/0012-keep-rejecting-repeated-quotes-at-the-wrong-number.md)): 1 of the 29
@@ -20,11 +29,17 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   logs across languages, label the root-cause lines, and publish the labels (not the
   logs) with a fetch script, so the eval measures today's CI.
 - **Cite the failure that is shown.** On 200 held-out logs, qwen2.5:3b was shown a labelled
-  line in 187 and cited none in 80 of them
-  ([ADR 0013](adr/0013-judge-the-excerpt-by-the-models-answer.md)). Read the misses on the
-  *dev* split (`eval --split dev --diagnose-arms pinpoint+groups`, the journal keeps every
-  citation), sort them (symptom cited, neighbouring line, unrelated error), then try one
-  change at a time: marking the strongest lines, or a second call that picks citations.
+  line in 188 and cited none in 71 of them. The most common miss on dev is an error from a
+  step that did not fail the build (a missing Ruby binary that was then built, a
+  `permission denied` during clean-up). Naming the strongest lines was tried and dropped
+  ([ADR 0014](adr/0014-read-the-misses-before-changing-the-prompt.md)). Next to try, one at a
+  time, judged with `scripts/misses_report.py` on dev: labelling each block with its step and
+  whether that step failed, or a second call that picks citations.
+- **Passing tests are not evidence.** `test_match[npm ERR! Error: EACCES, unlink] PASSED`
+  scores as an npm error, and the model cited four such lines on one dev log
+  (nvbn/thefuck 545320732). Treat a line that ends in a pass verdict as a negative, and
+  measure recall before and after. *Good first issue:* `src/ci_pinpoint/heuristics.py`
+  (`NEGATIVE`), `tests/test_heuristics.py`.
 - **The model-level comparison with a larger model.** `eval --diagnose-arms` can run a hosted
   model with `--max-cost` and `--resume`; only a 3B local model has been measured. It needs a
   key, or a bigger local model on a machine with a GPU. Also run calls concurrently: today
@@ -48,11 +63,16 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Done since v0.1.0
 
+- **The build machine's details stay out of the excerpt** (unreleased): Travis's `system_info`
+  and `worker_info` folds count as set-up. Line recall on all logs +2.2, +2.0, +0.4 and +0.2
+  points at 500 to 4,000 tokens; found by `scripts/misses_report.py`
+  ([ADR 0014](adr/0014-read-the-misses-before-changing-the-prompt.md)).
+
 - **Model-level evaluation against a baseline** (unreleased): `eval --diagnose-arms` gives the
   same model the excerpt, the `tail` or the `grep` lines; resumable, sharded, with a cost cap
   and intervals over repositories. On 200 held-out logs with qwen2.5:3b a labelled line is
   cited in 53.5% with the shipped prompt and 44.0% with `tail` (+9.5 points, interval -0.5 to
-  +20.2, not established).
+  +20.2, not established); 58.5% after the excerpt changed in ADR 0014.
 
 - **Go test messages are not stack frames** (unreleased): a Go frame ends after the line
   number (optionally ` +0x…`), so `t.Error` output such as `repo_test.go:131: expected …`

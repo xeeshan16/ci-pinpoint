@@ -1075,3 +1075,46 @@ has been the default since 2026-12-12.
 Verified locally: ruff, ruff format, mypy strict, 651 tests (41 new). The LogChunks numbers
 were measured in CI only: Zenodo and Ollama's model registry are not reachable from this
 sandbox.
+
+## Maintenance — 2026-12-19: why a shown failure is not cited
+
+Why: CI was green on main in all three finished repositories, and the first roadmap item
+was the model citing no labelled line in 80 of 187 logs that showed it one.
+
+Built:
+
+- `scripts/misses_report.py` (5a22dea, 32bea9f): sorts those logs by what was cited
+  instead, scores the highest-scored lines as if they were citations, and lists excerpt
+  text that many repositories share. No model; 12 tests. `model-eval` prints it and has a
+  `report_only` input.
+- The preamble fix (044881b): Travis's `system_info` and `worker_info` folds are set-up.
+  3 tests, 2 of which fail on the old code.
+- One empty citation no longer loses a diagnosis (8759acf), found on google/web-starter-kit
+  537108381 in the dev run. 8 tests, 7 of which fail on the old code. That log was not
+  asked again, so what its diagnosis would have cited is not known.
+
+Tried and removed: naming the three strongest lines in the question (1ba0b1b, dropped in
+f35c9f0). It needed a net gain of 8 dev logs and lost 4 net (11 gained, 15 lost).
+
+**Measured.** Each rule is in a commit message written before its run.
+
+- Line recall on all 773 logs at 500, 1,000, 2,000 and 4,000 tokens: 53.8, 67.5, 76.6,
+  81.9% before ([50493513998](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50493513998))
+  and 56.0, 69.5, 77.0, 82.1% after
+  ([50498868344](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50498868344)).
+- Dev, qwen2.5:3b, a labelled line cited: 120 of 189 before
+  ([50490198456](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50490198456)), 121
+  after, 117 with the strongest lines named
+  ([50494415991](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50494415991)).
+- The 200 held-out logs: 117 cite a labelled line (107 before), `tail` 88, +14.5 points,
+  interval +4.4 to +25.4
+  ([50498962631](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50498962631)). It is the
+  second look at these logs, so the README does not call it established.
+
+**Found and not fixed:** `explain` tells the model which steps reported an error and the
+evaluation does not, so the two ask different questions. It is the first roadmap item now,
+because the confirmation on the 384 held-out logs outside this sample should ask the real one. Also on
+the roadmap: lines that end in `PASSED` score as errors when the test's name contains one.
+
+Verified locally: ruff, ruff format, mypy strict, 674 tests (23 new). LogChunks and the model
+ran only in CI: Zenodo and Ollama's model registry are not reachable from this sandbox.

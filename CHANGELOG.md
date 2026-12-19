@@ -7,6 +7,14 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Fixed
+- Travis CI's `system_info` and `worker_info` folds no longer take excerpt budget. `sudo -V`
+  in them prints `Password prompt timeout: 0.0 minutes`, which matched the timeout signal, so
+  up to 91 of 189 dev-split excerpts showed the sudo configuration. Line recall on all 773
+  LogChunks logs goes from 53.8% to 56.0% at 500 tokens, 67.5% to 69.5% at 1,000 and 76.6% to
+  77.0% at 2,000. See ADR 0014.
+- One citation with an empty text or no line number no longer loses the whole diagnosis: it is
+  dropped, as it could never be verified. A reply without any usable citation is still
+  repaired.
 - A log line with an IPv6 URL (`Now listening on: http://[::]:80`) or a broken one
   (`http://[`) no longer ends the diagnosis with `ValueError: Invalid IPv6 URL`. The check
   for planted hosts in a suggested fix parsed every URL the model was shown and let the
@@ -24,6 +32,10 @@ All notable changes to this project are documented here. The format follows
   the setting is part of the cache key, so briefs cached with it off are not reused.
 
 ### Added
+- `scripts/misses_report.py`: for a finished `eval --diagnose` report, what each diagnosis
+  cited instead of the labelled line it was shown, how often the highest-scored lines would
+  have hit one, and the excerpt text that many repositories share. No model. The `model-eval`
+  workflow prints it, and its `report_only` input does so for an earlier run.
 - `eval --diagnose-arms tail,grep,pinpoint,pinpoint+groups`: the same model, prompt and
   budget on the same logs, with only the lines shown changed, so the excerpt is judged by the
   diagnosis and not only by line recall. Reports the share of logs whose diagnosis cites a
