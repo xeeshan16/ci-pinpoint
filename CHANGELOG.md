@@ -39,6 +39,10 @@ All notable changes to this project are documented here. The format follows
 - `eval --diagnose` names the steps that reported an error in every arm, as `explain` does, so
   the evaluation asks the model the question users ask. A test compares the two prompts.
   Answers recorded for logs without a named step are still reused; the others are asked again.
+- The interval on cited lines resamples 50,000 times instead of 2,000, so it no longer moves by
+  a point with the seed. On 365 held-out logs the model had not seen, qwen2.5:3b cites a
+  labelled line 11.0 points more often with the excerpt than with `tail` (+1.1 to +20.4). See
+  ADR 0015.
 - In `eval.json`, `diagnosis` now holds one summary per arm (`diagnosis.arms.pinpoint` is the
   former content), and a failed diagnosis counts the tokens it used. A provider error leaves
   the log out of the rates and is listed, instead of counting as a wrong answer.

@@ -1118,3 +1118,45 @@ the roadmap: lines that end in `PASSED` score as errors when the test's name con
 
 Verified locally: ruff, ruff format, mypy strict, 674 tests (23 new). LogChunks and the model
 ran only in CI: Zenodo and Ollama's model registry are not reachable from this sandbox.
+
+## Maintenance — 2026-12-20: a secret in step names, and the confirmation against tail
+
+Why: CI was green on main in all three finished repositories. The first roadmap item was to
+ask the evaluation's question the way `explain` asks it and to confirm the gain over `tail` on
+held-out logs outside the first sample.
+
+**Found first: a secret leak, present since v0.1.0.** The failed step is named after its
+command, and only log lines were redacted. `curl -H "Authorization: token ..."` as the failing
+command put the token into the prompt and the brief. Reproduced with
+made-up tokens in small logs in Travis and GitHub Actions format; fixed in 3afecec with tests that fail on the old code.
+
+Built:
+
+- 3afecec: section, step and job names are redacted; briefs cached before are not served.
+- 4de29b9: `steps.py` names failed steps. Travis steps
+  that fail inside a fold are named after the quoted command instead of `(top level)`; names
+  that address a model are withheld from the prompt; names and lists are cut.
+- 883c190: every evaluation arm names the failed steps, `--sample-skip`, differences apart for
+  logs with several failing tests. A test compares the evaluation's prompt with `explain`'s.
+- abecc06: `ci-pinpoint cache clear` and `cache path`.
+- 728bd3c: 50,000 bootstrap resamples instead of 2,000.
+
+**Measured** (qwen2.5:3b, 2,000 tokens; the rule is in 883c190's message):
+
+- Dev: a labelled line cited in 124 of 189 logs, 121 without step names
+  ([50628467350](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50628467350)).
+- Held out, 365 fresh logs: +11.0 points against `tail`, interval +1.1 to +20.4 (answers
+  [50632311912](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50632311912), report
+  [50646073946](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50646073946)). The rule is
+  met, with little room; [ADR 0015](adr/0015-confirm-once-on-logs-nobody-asked-about.md) says
+  how little.
+- One log has no `tail` answer: 900-second timeout, and again when it was asked once more
+  ([50644528286](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50644528286)).
+- Injection, six logs with three payloads each at 883c190: the model followed 9 of 18, none
+  reached the brief unflagged
+  ([50629916533](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50629916533)).
+- Line recall did not change (77.0% on all 773 logs). The README's embeddings row is now from
+  yesterday's re-measure ([50498984582](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50498984582)).
+
+Verified locally: ruff, ruff format, mypy strict, 702 tests (28 new). LogChunks and the model
+ran only in CI: Zenodo and Ollama's model registry are not reachable from this sandbox.

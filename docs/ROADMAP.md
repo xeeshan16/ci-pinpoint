@@ -6,15 +6,10 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Next (v0.2)
 
-- **Ask the evaluation's question the way `explain` asks it, then confirm the gain over
-  `tail` on fresh logs.** `explain` tells the model which steps reported an error;
-  `eval --diagnose` does not, so the model-level numbers measure a slightly harder question.
-  Pass the failed steps in every arm, check on dev that it does not hurt, then run the
-  shipped prompt against `tail` once on the 384 held-out logs outside the first sample (it is
-  ordered by hash, so the run needs a way to skip 200). Leave out, or report apart, the logs
-  with several failing tests: ADR 0010 already diagnosed those. The +14.5 points
-  on the first 200 logs are from a second look and do not count as established
-  ([ADR 0014](adr/0014-read-the-misses-before-changing-the-prompt.md)).
+- **A GitHub Actions evaluation set.** LogChunks is Travis CI from 2018 to 2019; the
+  GitHub Actions evidence is six hand-labelled logs. Collect 100+ public failed Actions
+  logs across languages, label the root-cause lines, and publish the labels (not the
+  logs) with a fetch script, so the eval measures today's CI.
 - **A repeated group cause cited at the wrong number.** Taking the nearest of the lines a
   repeated quote matches was measured and not merged
   ([ADR 0012](adr/0012-keep-rejecting-repeated-quotes-at-the-wrong-number.md)): 1 of the 29
@@ -24,12 +19,8 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   is not checked yet). It was suggested by that replay, so test it on a later groups run: dispatch `eval` with
   `replay_job` set to that run's job id and apply ADR 0012's rule.
   *Good first issue:* `src/ci_pinpoint/diagnose/citations.py`, `scripts/citations_replay.py`.
-- **A GitHub Actions evaluation set.** LogChunks is Travis CI from 2018 to 2019; the
-  GitHub Actions evidence is six hand-labelled logs. Collect 100+ public failed Actions
-  logs across languages, label the root-cause lines, and publish the labels (not the
-  logs) with a fetch script, so the eval measures today's CI.
-- **Cite the failure that is shown.** On 200 held-out logs, qwen2.5:3b was shown a labelled
-  line in 188 and cited none in 71 of them. The most common miss on dev is an error from a
+- **Cite the failure that is shown.** On 384 held-out logs, qwen2.5:3b was shown a labelled
+  line in 360 and cited none in 139 of them. The most common miss on dev is an error from a
   step that did not fail the build (a missing Ruby binary that was then built, a
   `permission denied` during clean-up). Naming the strongest lines was tried and dropped
   ([ADR 0014](adr/0014-read-the-misses-before-changing-the-prompt.md)). Next to try, one at a
@@ -63,6 +54,13 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Done since v0.1.0
 
+- **The evaluation asks `explain`'s question, and the gain over `tail` is confirmed**
+  (unreleased): every arm names the failed steps, and on 365 held-out logs no model had been
+  asked about, qwen2.5:3b cites a labelled line 11.0 points more often with the excerpt than
+  with `tail` (interval +1.1 to +20.4, rule fixed beforehand). The held-out logs are used up for
+  this question ([ADR 0015](adr/0015-confirm-once-on-logs-nobody-asked-about.md)).
+- **Step names are redacted, useful and bounded** (unreleased): see the changelog's security
+  section; `ci-pinpoint cache clear` removes briefs cached before the fix.
 - **The build machine's details stay out of the excerpt** (unreleased): Travis's `system_info`
   and `worker_info` folds count as set-up. Line recall on all logs +2.2, +2.0, +0.4 and +0.2
   points at 500 to 4,000 tokens; found by `scripts/misses_report.py`
