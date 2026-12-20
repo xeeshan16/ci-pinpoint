@@ -14,6 +14,7 @@ from ci_pinpoint.heuristics import elision_text
 from ci_pinpoint.injection import defuse, new_fence
 from ci_pinpoint.models import Excerpt, FailureCategory
 from ci_pinpoint.providers.base import Message
+from ci_pinpoint.steps import prompt_name, prompt_names
 from ci_pinpoint.taxonomy import prompt_section
 from ci_pinpoint.tokens import clip_line
 
@@ -326,12 +327,12 @@ def build_messages(
     groups: str | None = None,
 ) -> list[Message]:
     fence = fence or new_fence()
-    # Source, job and step names come from the CI API or the user; still defuse them.
+    # These stand outside the fence, and job and step names can be text the build printed.
     header = [f"Source: {defuse(source)}"]
     if job_name:
-        header.append(f"Job: {defuse(job_name)}")
+        header.append(f"Job: {prompt_name(job_name)}")
     if failed_steps:
-        header.append(f"Steps that reported an error: {defuse(', '.join(failed_steps))}")
+        header.append(f"Steps that reported an error: {prompt_names(failed_steps)}")
     changed = f"\n\n<{fence}-changes>\n{changes}\n</{fence}-changes>" if changes else ""
     tests = f"\n\n<{fence}-tests>\n{groups}\n</{fence}-tests>" if groups else ""
     ask = "Diagnose why this CI job failed"

@@ -46,6 +46,7 @@ GITLAB_COMMAND_RE = re.compile(r"^\$ \S")
 TOP_LEVEL_TITLE = "(top level)"
 
 PREAMBLE_TITLE = "(log start)"
+UNTITLED = "(untitled)"
 
 
 def clean_line(raw: str) -> str:
@@ -83,7 +84,7 @@ class _Builder:
         self.current = 0
 
     def open_section(self, title: str, line_no: int) -> None:
-        self.titles.append(title.strip() or "(untitled)")
+        self.titles.append(title.strip() or UNTITLED)
         self.first.append(line_no)
         self.errors.append(False)
         self.current = len(self.titles) - 1

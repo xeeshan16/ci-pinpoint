@@ -35,14 +35,16 @@ from ci_pinpoint.providers.base import ChatModel, ProviderError
 from ci_pinpoint.redact import redact_log, redact_name
 from ci_pinpoint.rerank import PROMPT_VERSION as RERANK_PROMPT_VERSION
 from ci_pinpoint.rerank import NamedRanker, ranker_usage
+from ci_pinpoint.steps import failed_steps
 from ci_pinpoint.telemetry import get_telemetry
 from ci_pinpoint.tokens import estimate_lines_tokens
 
 log = logging.getLogger(__name__)
 
 # Part of the cache key. Raised when job or step names are handled differently: briefs
-# cached before version 2 can hold a secret in a step name and must not be served.
-NAMES_VERSION = 2
+# cached before version 2 can hold a secret in a step name and must not be served, and
+# version 3 names Travis steps after their command and bounds names in the prompt.
+NAMES_VERSION = 3
 
 
 def _stats(normalized: NormalizedLog, excerpt: Excerpt) -> LogStats:
@@ -182,7 +184,7 @@ def explain(
         source=raw.source,
         job_name=raw.job_name,
         job_url=raw.job_url,
-        failed_steps=list(raw.failed_steps) or stats.failed_sections,
+        failed_steps=list(raw.failed_steps) or failed_steps(normalized),
         stats=stats,
         excerpt=_blocks_out(excerpt),
         diagnosis=None,

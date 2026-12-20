@@ -14,8 +14,13 @@ All notable changes to this project are documented here. The format follows
   logs, so this concerns secrets CI did not know. Briefs cached by earlier versions are no
   longer served, but they stay on disk: delete the cache directory (`~/.cache/ci-pinpoint`) if
   a failing command of yours held a secret, and rotate that secret if a hosted model saw it.
+- A job or step name that reads like an instruction to an AI is withheld from the prompt, and
+  long names and lists are cut. These names stand in front of the fenced log, and in a log file
+  they are text the build printed.
 
 ### Fixed
+- A Travis step that fails inside a fold is named after its command. It was reported, to you
+  and to the model, as `(top level)`, because Travis prints the exit status after the fold.
 - Travis CI's `system_info` and `worker_info` folds no longer take excerpt budget. `sudo -V`
   in them prints `Password prompt timeout: 0.0 minutes`, which matched the timeout signal, so
   up to 91 of 189 dev-split excerpts showed the sudo configuration. Line recall on all 773

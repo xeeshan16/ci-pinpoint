@@ -42,6 +42,7 @@ from ci_pinpoint.pipeline import explain
 from ci_pinpoint.redact import redact_log
 from ci_pinpoint.render import excerpt_lines, render_markdown
 from ci_pinpoint.runtime import Runtime
+from ci_pinpoint.steps import prompt_names
 
 MAX_LINE_CHARS = 400
 MAX_OUTPUT_CHARS = 60_000
@@ -331,7 +332,7 @@ class Toolbox:
             head = [
                 f"## {job.label}",
                 *([brief.job_url] if brief.job_url else []),
-                f"failed step: {', '.join(brief.failed_steps) or 'unknown'}",
+                f"failed step: {prompt_names(brief.failed_steps) or 'unknown'}",
                 f"{s.excerpt_tokens:,} of ~{s.raw_tokens:,} tokens ({s.reduction:.1%} smaller), "
                 f"{len(brief.excerpt)} block(s) from {s.raw_lines:,} lines",
             ]
