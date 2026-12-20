@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- Secrets in step, section and job names are redacted. A CI step is usually named after its
+  command, so when `curl -H "Authorization: token ..."` failed, the token was removed from
+  every log line but still sent to the model and printed in the brief as the failed step.
+  Present since v0.1.0. GitHub masks registered secrets in its
+  logs, so this concerns secrets CI did not know. Briefs cached by earlier versions are no
+  longer served, but they stay on disk: delete the cache directory (`~/.cache/ci-pinpoint`) if
+  a failing command of yours held a secret, and rotate that secret if a hosted model saw it.
+
 ### Fixed
 - Travis CI's `system_info` and `worker_info` folds no longer take excerpt budget. `sudo -V`
   in them prints `Password prompt timeout: 0.0 minutes`, which matched the timeout signal, so

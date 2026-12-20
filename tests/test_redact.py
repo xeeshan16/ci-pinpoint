@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import json
+from collections.abc import Sequence
+from typing import Any
 
 import pytest
 
@@ -9,8 +11,13 @@ from ci_pinpoint.cli import run
 from ci_pinpoint.config import ConfigError, load_settings
 from ci_pinpoint.diagnose.prompt import build_messages
 from ci_pinpoint.heuristics import build_excerpt
+from ci_pinpoint.models import RawLog
 from ci_pinpoint.normalize import normalize
+from ci_pinpoint.pipeline import explain as explain_log
+from ci_pinpoint.providers.base import Completion, Message
+from ci_pinpoint.providers.fake import FakeChat
 from ci_pinpoint.redact import redact_log, redact_text
+from ci_pinpoint.render import render_text
 
 from .conftest import RealCase
 
@@ -149,3 +156,66 @@ def test_redact_setting_parses_booleans() -> None:
     assert load_settings(env={"CI_PINPOINT_RERANK": "1"}, overrides={}).rerank is True
     with pytest.raises(ConfigError, match="true or false"):
         load_settings(env={"CI_PINPOINT_REDACT": "maybe"}, overrides={})
+
+
+TRAVIS_STEP = f"""$ curl -H "X-Auth: token {GH}" https://api.example.com/deploy
+curl: (22) The requested URL returned error: 401
+The command "curl -H "X-Auth: token {GH}" https://api.example.com/deploy" exited with 22.
+travis_fold:start:after_failure
+travis_fold:end:after_failure
+"""
+ACTIONS_STEP = f"""##[group]Run curl -H "X-Auth: token {GH}" https://api.example.com/deploy
+##[endgroup]
+curl: (22) The requested URL returned error: 401
+##[error]Process completed with exit code 22.
+"""
+
+
+class Recorder(FakeChat):
+    """Keeps every prompt it is sent."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sent: list[str] = []
+
+    def complete(self, messages: Sequence[Message], **kwargs: Any) -> Completion:
+        self.sent += [m.content for m in messages]
+        return super().complete(messages, **kwargs)
+
+
+@pytest.mark.parametrize("text", [TRAVIS_STEP, ACTIONS_STEP], ids=["travis", "actions"])
+def test_a_secret_in_a_step_title_is_redacted_everywhere(text: str) -> None:
+    chat = Recorder()
+    brief = explain_log(RawLog(text=text, source="t"), load_settings(env={}), chat)
+    assert chat.sent
+    assert GH not in "\n".join(chat.sent)
+    assert GH not in brief.model_dump_json()
+    assert GH not in render_text(brief)
+    assert "curl" in brief.failed_steps[0]
+    assert "[REDACTED:github_token]" in brief.failed_steps[0]
+
+
+def test_secrets_in_names_from_the_ci_api_are_redacted() -> None:
+    raw = RawLog(
+        text="Error: boom\n",
+        source="t",
+        job_name=f"deploy (token={GH})",
+        failed_steps=(f"Run deploy --token {GH}", "-----BEGIN RSA PRIVATE KEY-----MIIEow"),
+    )
+    chat = Recorder()
+    brief = explain_log(raw, load_settings(env={}), chat)
+    for text in (*chat.sent, brief.model_dump_json()):
+        assert GH not in text
+        assert "MIIEow" not in text
+    assert brief.failed_steps[1] == "[REDACTED:private_key]"
+    kept = explain_log(raw, load_settings(env={}, overrides={"redact": False}), None)
+    assert kept.failed_steps == list(raw.failed_steps)
+
+
+def test_redacted_titles_keep_their_section() -> None:
+    log, counts = redact_log(normalize(TRAVIS_STEP))
+    before = normalize(TRAVIS_STEP)
+    assert counts == {"github_token": 2}  # the two lines, not the title made from one
+    assert [(s.index, s.first_line, s.last_line, s.has_error) for s in log.sections] == [
+        (s.index, s.first_line, s.last_line, s.has_error) for s in before.sections
+    ]

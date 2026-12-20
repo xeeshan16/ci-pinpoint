@@ -6,6 +6,7 @@ import logging
 import os
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 from ci_pinpoint.cache import BriefCache, brief_key
 from ci_pinpoint.changes import Changes, rank_suspects
@@ -31,13 +32,17 @@ from ci_pinpoint.models import (
 from ci_pinpoint.normalize import normalize
 from ci_pinpoint.pricing import price_for
 from ci_pinpoint.providers.base import ChatModel, ProviderError
-from ci_pinpoint.redact import redact_log
+from ci_pinpoint.redact import redact_log, redact_name
 from ci_pinpoint.rerank import PROMPT_VERSION as RERANK_PROMPT_VERSION
 from ci_pinpoint.rerank import NamedRanker, ranker_usage
 from ci_pinpoint.telemetry import get_telemetry
 from ci_pinpoint.tokens import estimate_lines_tokens
 
 log = logging.getLogger(__name__)
+
+# Part of the cache key. Raised when job or step names are handled differently: briefs
+# cached before version 2 can hold a secret in a step name and must not be served.
+NAMES_VERSION = 2
 
 
 def _stats(normalized: NormalizedLog, excerpt: Excerpt) -> LogStats:
@@ -97,6 +102,7 @@ def _cache_key(
             "repair_attempts": settings.repair_attempts,
             "failed_steps": list(raw.failed_steps),
             "redact": settings.redact,
+            "names": NAMES_VERSION,
         },
     )
 
@@ -149,6 +155,12 @@ def explain(
         normalized = normalize(raw.text)
         redactions: dict[str, int] = {}
         if settings.redact:
+            # CI systems name a step after its command, so names can hold secrets too.
+            raw = replace(
+                raw,
+                job_name=redact_name(raw.job_name) if raw.job_name else raw.job_name,
+                failed_steps=tuple(redact_name(step) for step in raw.failed_steps),
+            )
             normalized, redactions = redact_log(normalized)
             if redactions:
                 log.warning(

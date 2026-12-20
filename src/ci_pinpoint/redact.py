@@ -125,11 +125,21 @@ def redact_text(text: str) -> tuple[str, list[str]]:
     return text, kinds
 
 
+def redact_name(name: str) -> str:
+    """A job, step or section name without secrets: names are often whole commands."""
+    if _PEM_BEGIN.search(name):
+        return MARKER.format(kind="private_key")
+    return redact_text(name)[0]
+
+
 def redact_log(log: NormalizedLog) -> tuple[NormalizedLog, dict[str, int]]:
     """Redact every line of a normalised log; line numbers are unchanged.
 
     Lines inside a PEM private key block (``-----BEGIN ... PRIVATE KEY-----`` to
-    ``-----END ...-----``) are replaced whole.
+    ``-----END ...-----``) are replaced whole. Section titles are redacted too: a step
+    is often named after its command, so a title repeats whatever the command held, and
+    it is shown as the failed step even when no line of that step is. Titles are copies
+    of lines, so they are not counted again.
     """
     counts: Counter[str] = Counter()
     out = []
@@ -146,6 +156,11 @@ def redact_log(log: NormalizedLog) -> tuple[NormalizedLog, dict[str, int]]:
             new, kinds = redact_text(text)
             counts.update(kinds)
         out.append(line if new == text else replace(line, text=new))
-    if not counts:
+    sections = tuple(
+        section if title == section.title else replace(section, title=title)
+        for section in log.sections
+        for title in (redact_name(section.title),)
+    )
+    if not counts and sections == log.sections:
         return log, {}
-    return NormalizedLog(lines=tuple(out), sections=log.sections), dict(sorted(counts.items()))
+    return NormalizedLog(lines=tuple(out), sections=sections), dict(sorted(counts.items()))
