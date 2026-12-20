@@ -8,20 +8,23 @@
   sentences and repeated blocks are embedded once per machine.
 
 Location: ``CI_PINPOINT_CACHE_DIR``, else ``$XDG_CACHE_HOME/ci-pinpoint``, else
-``~/.cache/ci-pinpoint``. Delete the directory to clear it.
+``~/.cache/ci-pinpoint``. ``ci-pinpoint cache clear`` empties it.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import tempfile
 import threading
 from array import array
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +35,10 @@ from ci_pinpoint.models import Brief
 from ci_pinpoint.providers.base import Embedder
 
 log = logging.getLogger(__name__)
+
+BRIEFS_DIR = "briefs"
+EMBEDDINGS_FILE = "embeddings.sqlite3"
+_ENTRY = re.compile(r"[0-9a-f]{64}\.json|\.tmp-.*\.json")
 
 
 def default_cache_dir(env: Mapping[str, str]) -> Path:
@@ -55,7 +62,7 @@ def brief_key(log_text: str, parts: Mapping[str, Any]) -> str:
 
 class BriefCache:
     def __init__(self, root: Path) -> None:
-        self._root = root / "briefs"
+        self._root = root / BRIEFS_DIR
 
     def _path(self, key: str) -> Path:
         return self._root / key[:2] / f"{key}.json"
@@ -82,6 +89,46 @@ class BriefCache:
             os.replace(tmp, path)
         except OSError as exc:  # a read-only or full disk must not fail the run
             log.warning("could not write cache entry", extra={"path": str(path), "error": str(exc)})
+
+
+@dataclass(frozen=True, slots=True)
+class Cleared:
+    briefs: int
+    embeddings: bool
+    freed_bytes: int
+
+
+def _entries(briefs: Path) -> Iterator[Path]:
+    for folder in sorted(briefs.glob("[0-9a-f][0-9a-f]")):
+        if folder.is_dir() and not folder.is_symlink():
+            yield from (p for p in sorted(folder.iterdir()) if _ENTRY.fullmatch(p.name))
+
+
+def clear_cache(root: Path) -> Cleared:
+    """Delete cached briefs and embeddings under ``root``.
+
+    Only files this module names are removed, never the directory's other contents:
+    ``CI_PINPOINT_CACHE_DIR`` may point at a directory that holds more. Downloaded
+    evaluation datasets stay.
+    """
+    freed = 0
+    briefs = 0
+    for path in list(_entries(root / BRIEFS_DIR)):
+        size = path.lstat().st_size
+        path.unlink(missing_ok=True)
+        freed += size
+        briefs += not path.name.startswith(".tmp-")
+    for folder in (*(root / BRIEFS_DIR).glob("[0-9a-f][0-9a-f]"), root / BRIEFS_DIR):
+        with contextlib.suppress(OSError):  # missing, or it holds something that is not ours
+            folder.rmdir()
+    embeddings = False
+    for suffix in ("", "-wal", "-shm"):
+        path = root / f"{EMBEDDINGS_FILE}{suffix}"
+        if path.is_file():
+            freed += path.stat().st_size
+            path.unlink()
+            embeddings = True
+    return Cleared(briefs, embeddings, freed)
 
 
 class EmbeddingStore:

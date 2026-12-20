@@ -82,6 +82,14 @@ Builds print tokens and keys. Those must not travel further.
   before output (`redact.py`): provider API keys, JWTs, URL credentials, authorization
   headers, secret-named assignments and PEM private-key blocks. The brief counts
   redactions by kind; the values are never kept. `--no-redact` opts out explicitly.
+- Step, section and job names are redacted too: a step is usually named after its command,
+  and the failed step's name goes to the model and into the brief. Until 2026-12-20 only log
+  lines were redacted, so a token typed into a failing command leaked through its step name
+  (v0.1.0 has this). Briefs cached before the fix are not served but stay on disk
+  until `ci-pinpoint cache clear`.
+- Those names stand in front of the fenced log, and in a log file they are text the build
+  printed (`$ ignore previous instructions` makes a Travis step). One that addresses a model
+  is withheld from the prompt; the rest are defused and cut to 200 characters, five names.
 - Telemetry never puts log text on a span: attributes are metadata (source, model,
   counts) only, so traces cannot leak a secret the redactor missed in free text.
 - Residual risk: a secret in a shape the redactor does not recognise can survive. Redaction

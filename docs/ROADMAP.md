@@ -150,5 +150,3 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   `src/ci_pinpoint/render.py`.
 - **Price table entries** for more hosted models, with a source link in the comment:
   `src/ci_pinpoint/pricing.py`, `tests/test_pricing.py`.
-- **A `ci-pinpoint cache clear` subcommand**: `src/ci_pinpoint/cache.py`,
-  `src/ci_pinpoint/cli.py`.

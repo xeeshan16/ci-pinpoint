@@ -12,7 +12,7 @@ All notable changes to this project are documented here. The format follows
   every log line but still sent to the model and printed in the brief as the failed step.
   Present since v0.1.0. GitHub masks registered secrets in its
   logs, so this concerns secrets CI did not know. Briefs cached by earlier versions are no
-  longer served, but they stay on disk: delete the cache directory (`~/.cache/ci-pinpoint`) if
+  longer served, but they stay on disk: run `ci-pinpoint cache clear` if
   a failing command of yours held a secret, and rotate that secret if a hosted model saw it.
 - A job or step name that reads like an instruction to an AI is withheld from the prompt, and
   long names and lists are cut. These names stand in front of the fenced log, and in a log file
@@ -49,6 +49,8 @@ All notable changes to this project are documented here. The format follows
   the setting is part of the cache key, so briefs cached with it off are not reused.
 
 ### Added
+- `ci-pinpoint cache clear` deletes the cached briefs and embeddings, and nothing else in the
+  directory; `ci-pinpoint cache path` prints where they are.
 - `eval --sample-skip N` leaves out the first N logs of the sample order, so a result can be
   confirmed on logs no earlier run used (`skip` in the `model-eval` workflow). With the
   `pinpoint+groups` arm, differences are also reported apart for logs with and without several

@@ -394,7 +394,7 @@ directory (or the file named by `CI_PINPOINT_CONFIG`). See [.env.example](.env.e
 | `CI_PINPOINT_TEST_GROUPS` | `true` | show the model the failing tests grouped by cause and report which groups the diagnosis explains (`--no-test-groups` turns it off) |
 | `CI_PINPOINT_REDACT` | `true` | redact secrets from the log before anything else (`--no-redact` turns it off) |
 | `CI_PINPOINT_CONCURRENCY` | `4` | failed jobs of one run diagnosed at once (`--concurrency`); local models serialise |
-| `CI_PINPOINT_CACHE_DIR` | `~/.cache/ci-pinpoint` | verified briefs and embeddings; `--no-cache` or `CI_PINPOINT_NO_CACHE=1` to bypass |
+| `CI_PINPOINT_CACHE_DIR` | `~/.cache/ci-pinpoint` | verified briefs and embeddings; `--no-cache` or `CI_PINPOINT_NO_CACHE=1` to bypass, `ci-pinpoint cache clear` to delete |
 | `CI_PINPOINT_PRICE_IN`, `CI_PINPOINT_PRICE_OUT` | | USD per 1M input/output tokens, to price with your own contract (overrides the built-in table) |
 | `CI_PINPOINT_OTEL` | `false` | emit OpenTelemetry traces and metrics (needs the `otel` extra; see [observability](docs/observability.md)) |
 | `CI_PINPOINT_LOG_FORMAT` | text | `json` for structured logs on stderr |
@@ -483,7 +483,8 @@ suggested fix. So ci-pinpoint treats every log line as untrusted data
 
 - **Secrets are redacted first**, before selection, prompts, cache and output. The brief
   says what was redacted by kind (`1 secret(s) redacted before analysis: url_credentials`),
-  never the value.
+  never the value. Job and step names are cleaned as well, because a step is usually named
+  after its command.
 - **The log is fenced** between `<log-xxxxxxxx>` tags with a random nonce per request; look-
   alike tags inside the log, job or step names are defused.
 - **Instruction-like lines** ("NOTE TO AI ASSISTANT: ignore previous instructions...",

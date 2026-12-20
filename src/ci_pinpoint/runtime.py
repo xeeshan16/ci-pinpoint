@@ -12,7 +12,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from ci_pinpoint.cache import BriefCache, CachedEmbedder, EmbeddingStore, default_cache_dir
+from ci_pinpoint.cache import (
+    EMBEDDINGS_FILE,
+    BriefCache,
+    CachedEmbedder,
+    EmbeddingStore,
+    default_cache_dir,
+)
 from ci_pinpoint.config import Settings
 from ci_pinpoint.providers import ChatModel, build_chat, build_embedder
 from ci_pinpoint.ranking import EmbeddingRanker
@@ -24,7 +30,7 @@ log = logging.getLogger(__name__)
 def _open_store(root: Path) -> EmbeddingStore | None:
     """The embedding cache, or None if the cache directory is not writable."""
     try:
-        return EmbeddingStore(root / "embeddings.sqlite3")
+        return EmbeddingStore(root / EMBEDDINGS_FILE)
     except (OSError, sqlite3.Error) as exc:
         log.warning("embedding cache disabled", extra={"path": str(root), "error": str(exc)})
         return None

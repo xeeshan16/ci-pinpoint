@@ -13,11 +13,12 @@ import json
 import logging
 import os
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import BinaryIO, TextIO
 
 from ci_pinpoint import __version__
+from ci_pinpoint.cache import clear_cache, default_cache_dir
 from ci_pinpoint.changes import Changes, DiffError, git_diff, read_diff_file
 from ci_pinpoint.config import EMBEDDERS, PROVIDERS, ConfigError, load_settings
 from ci_pinpoint.evaluation import command as eval_command
@@ -133,7 +134,36 @@ def _parser() -> argparse.ArgumentParser:
     mcp.add_argument("--no-llm", action="store_true", help="serve excerpts and search only")
     mcp.add_argument("--no-cache", action="store_true", help="don't read or write the cache")
     mcp.add_argument("-v", "--verbose", action="count", default=0, help="log to stderr")
+
+    cache = sub.add_parser(
+        "cache",
+        help="show or clear the cached briefs and embeddings",
+        description="'path' prints the cache directory. 'clear' deletes the cached briefs and "
+        "embeddings in it; downloaded evaluation datasets are kept.",
+    )
+    cache.add_argument("action", choices=("path", "clear"))
+    cache.add_argument("-v", "--verbose", action="count", default=0, help="log to stderr")
     return parser
+
+
+def _cache(args: argparse.Namespace, env: Mapping[str, str], out: TextIO, err: TextIO) -> int:
+    try:
+        settings = load_settings(env=env, overrides={})
+        root = Path(settings.cache_dir) if settings.cache_dir else default_cache_dir(env)
+        if args.action == "path":
+            print(root, file=out)
+            return EXIT_OK
+        cleared = clear_cache(root)
+    except (ConfigError, OSError) as exc:
+        print(f"ci-pinpoint: {exc}", file=err)
+        return EXIT_USAGE
+    embeddings = " and the embeddings" if cleared.embeddings else ""
+    print(
+        f"removed {cleared.briefs} cached brief(s){embeddings} from {root} "
+        f"({cleared.freed_bytes / 1024:.0f} KiB)",
+        file=out,
+    )
+    return EXIT_OK
 
 
 def _serve_mcp(
@@ -187,10 +217,13 @@ def run(
     args = _parser().parse_args(argv)
     configure(args.verbose, env)
     configure_telemetry(env)
-    if args.command == "eval":
-        return eval_command.run_eval(args, env, out, err)
-    if args.command == "mcp":
-        return _serve_mcp(args, env, stdin, stdout, err)
+    other_commands: dict[str, Callable[[], int]] = {
+        "eval": lambda: eval_command.run_eval(args, env, out, err),
+        "cache": lambda: _cache(args, env, out, err),
+        "mcp": lambda: _serve_mcp(args, env, stdin, stdout, err),
+    }
+    if args.command in other_commands:
+        return other_commands[args.command]()
 
     runtime: Runtime | None = None
     try:

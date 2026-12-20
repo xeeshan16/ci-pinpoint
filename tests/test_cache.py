@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import io
 from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
 from ci_pinpoint.cache import (
+    EMBEDDINGS_FILE,
     BriefCache,
     CachedEmbedder,
+    Cleared,
     EmbeddingStore,
     brief_key,
+    clear_cache,
     default_cache_dir,
 )
+from ci_pinpoint.cli import run
 from ci_pinpoint.models import Brief, LogStats
 
 
@@ -85,3 +90,40 @@ def test_vectors_are_scoped_by_model(tmp_path: Path) -> None:
     assert store.get_many("m2", ["d"]) == {}
     assert store.get_many("m1", ["d"]) == {"d": pytest.approx([1.0])}
     store.close()
+
+
+def test_clear_removes_only_what_the_cache_wrote(tmp_path: Path) -> None:
+    env = {"CI_PINPOINT_CACHE_DIR": str(tmp_path)}
+    cache = BriefCache(tmp_path)
+    for text in ("a", "b"):
+        cache.put(brief_key(text, {}), _brief())
+    store = EmbeddingStore(tmp_path / EMBEDDINGS_FILE)
+    store.put_many("m", {"d": [1.0]})
+    store.close()
+    entry = next((tmp_path / "briefs").glob("*/*.json"))
+    (entry.parent / ".tmp-killed.json").write_text("{}")  # a write that was interrupted
+    kept = [tmp_path / "datasets" / "x.zip", tmp_path / "notes.txt", entry.parent / "mine.json"]
+    for path in kept:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("keep")
+
+    out = io.StringIO()
+    assert run(["cache", "clear"], env=env, stdout=out) == 0
+    assert "removed 2 cached brief(s) and the embeddings" in out.getvalue()
+    assert sorted(p for p in tmp_path.rglob("*") if p.is_file()) == sorted(kept)
+
+    again = io.StringIO()
+    assert run(["cache", "clear"], env=env, stdout=again) == 0
+    assert "removed 0 cached brief(s) from" in again.getvalue()
+
+
+def test_clearing_a_cache_that_does_not_exist_creates_nothing(tmp_path: Path) -> None:
+    root = tmp_path / "none"
+    assert clear_cache(root) == Cleared(0, False, 0)
+    assert not root.exists()
+
+
+def test_cache_path(tmp_path: Path) -> None:
+    out = io.StringIO()
+    assert run(["cache", "path"], env={"XDG_CACHE_HOME": str(tmp_path)}, stdout=out) == 0
+    assert out.getvalue().strip() == str(tmp_path / "ci-pinpoint")
