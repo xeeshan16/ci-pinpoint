@@ -148,6 +148,7 @@ jobs:
       - name: logs the rows disagree on, and the failed diagnoses
         run: |
           jq -r '.diagnosis.deltas[] | "\(.a) not \(.b): \(.only_a | join(", "))", "\(.b) not \(.a): \(.only_b | join(", "))"' reports/eval/eval.json
+          jq -r '.diagnosis | "with failing-test groups: \(.grouped | join(", "))"' reports/eval/eval.json
           jq -r '.cases[] | . as $c | (.diagnosis // {}) | to_entries[] | select(.value.error) | "\($c.id) \(.key): \(.value.error)"' reports/eval/eval.json
       - name: why a shown failure was not cited (no model call)
         if: contains(inputs.arms, 'pinpoint')

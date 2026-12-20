@@ -455,3 +455,15 @@ def test_logs_with_several_failing_tests_are_also_reported_apart(
     # Without that arm nobody looked for groups, so there is nothing to tell apart.
     plain = run_diagnoses(cases, DiagnoseOptions(FakeChat(), limit=6, arms=("pinpoint", "tail")))
     assert diagnosis_report(plain)["strata"] is None
+
+
+def test_the_interval_does_not_depend_on_the_seed() -> None:
+    rows = {
+        f"r{repo}/{i}": (f"r{repo}", (repo * 7 + i) % 3 > 0, (repo * 5 + i) % 2 > 0)
+        for repo in range(40)
+        for i in range(1 + repo % 8)
+    }
+    run = _run(rows)
+    lows = [cited_delta(run, "pinpoint", "tail", seed=seed).low for seed in range(4)]
+    assert all(low is not None for low in lows)
+    assert max(low or 0 for low in lows) - min(low or 0 for low in lows) < 0.005

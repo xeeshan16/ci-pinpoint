@@ -66,7 +66,9 @@ BASELINE_ARMS = ("tail", "grep")
 ARM_NAMES = (*BASELINE_ARMS, "pinpoint", "pinpoint+groups")
 DEFAULT_ARMS = ("pinpoint",)
 JOURNAL_NAME = "diagnoses.jsonl"
-BOOTSTRAP_SAMPLES = 2000
+# With 2,000 resamples the lower bound moved by over a point between seeds, more than the
+# distance from zero a result can rest on. 50,000 keep it within about 0.1 points.
+BOOTSTRAP_SAMPLES = 50_000
 BOOTSTRAP_SEED = 7
 MIN_REPOS_FOR_INTERVAL = 5  # resampling fewer says nothing about other repositories
 
@@ -455,8 +457,8 @@ def cited_delta(
         rng = random.Random(seed)  # noqa: S311 - resampling for a confidence interval
         means: list[float] = []
         for _ in range(samples):
-            drawn = [groups[rng.randrange(len(groups))] for _ in groups]
-            means.append(sum(total for total, _ in drawn) / sum(size for _, size in drawn))
+            totals, sizes = zip(*rng.choices(groups, k=len(groups)), strict=True)
+            means.append(sum(totals) / sum(sizes))
         means.sort()
         low = round(means[int(0.025 * samples)], 4)
         high = round(means[int(0.975 * samples) - 1], 4)
@@ -503,6 +505,7 @@ def diagnosis_report(run: DiagnosisRun) -> dict[str, Any]:
         "strata": _strata(run),
         "planned": run.planned,
         "complete": len(run.complete()),
+        "grouped": sorted(run.grouped),
         "steps_named": len(run.named & set(run.complete())),
         "provider_errors": run.provider_errors,
         "model_calls": run.calls,
