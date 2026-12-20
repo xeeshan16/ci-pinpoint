@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -12,6 +13,7 @@ from typing import Any
 import pytest
 
 from ci_pinpoint.cli import run as cli_run
+from ci_pinpoint.config import load_settings
 from ci_pinpoint.evaluation.dataset import Case, load_manifest
 from ci_pinpoint.evaluation.diagnosis import (
     ARM_NAMES,
@@ -24,12 +26,15 @@ from ci_pinpoint.evaluation.diagnosis import (
     build_asks,
     cited_delta,
     diagnosis_report,
+    diagnosis_sample,
     run_diagnoses,
     summarise_diagnoses,
 )
 from ci_pinpoint.evaluation.strategies import GrepStrategy, TailStrategy
 from ci_pinpoint.heuristics import build_excerpt
+from ci_pinpoint.models import RawLog
 from ci_pinpoint.normalize import normalize
+from ci_pinpoint.pipeline import explain
 from ci_pinpoint.pricing import Price
 from ci_pinpoint.providers.base import Completion, Message, ProviderError
 from ci_pinpoint.providers.fake import FakeChat, ScriptedChat
@@ -38,6 +43,7 @@ from ci_pinpoint.redact import redact_log
 from .conftest import FIXTURES
 
 ALL_ARMS = tuple(ARM_NAMES)
+FAKE = ("--provider", "fake")
 
 
 @pytest.fixture(scope="module")
@@ -368,3 +374,84 @@ def test_cli_usage_errors(args: list[str], message: str, tmp_path: Path) -> None
 def test_cli_rejects_bad_values(args: list[str], tmp_path: Path) -> None:
     with pytest.raises(SystemExit):
         _cli(tmp_path, *args)
+
+
+class Recorder(FakeChat):
+    """Keeps the prompts, with the random fence name replaced."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sent: list[str] = []
+
+    def complete(self, messages: Sequence[Message], **kwargs: Any) -> Completion:
+        text = "\n".join(m.content for m in messages)
+        self.sent.append(re.sub(r"log-[0-9a-f]{8}", "log-X", text))
+        return super().complete(messages, **kwargs)
+
+
+def test_the_shipped_arm_asks_exactly_what_explain_asks(cases: tuple[Case, ...]) -> None:
+    ours, theirs = Recorder(), Recorder()
+    run = run_diagnoses(cases, DiagnoseOptions(ours, limit=6, arms=("pinpoint+groups",)))
+    for cid in run.scores:
+        case = next(c for c in cases if c.id == cid)
+        explain(RawLog(text=case.text(), source=cid), load_settings(env={}), theirs)
+    assert len(ours.sent) == 6
+    assert ours.sent == theirs.sent
+    assert all("\nSteps that reported an error: " in prompt for prompt in ours.sent)
+
+
+def test_every_arm_names_the_failed_steps(cases: tuple[Case, ...]) -> None:
+    for case in cases:
+        asks = build_asks(redact_log(normalize(case.text()))[0], ALL_ARMS, 2000)
+        assert len({ask.steps for ask in asks.values()}) == 1
+        assert asks["tail"].steps
+
+
+def test_the_steps_are_part_of_the_question(cases: tuple[Case, ...]) -> None:
+    options = DiagnoseOptions(FakeChat())
+    ask = build_asks(normalize(cases[0].text()), ("tail",), 500)["tail"]
+    keys = {ask_key(cases[0], replace(ask, steps=s), options) for s in ((), ("a",), ("b",))}
+    assert len(keys) == 3
+
+
+def test_a_second_sample_shares_no_log_with_the_first(cases: tuple[Case, ...]) -> None:
+    whole = [c.id for c in diagnosis_sample(cases, None)]
+    assert len(whole) == len(cases) == 6
+    assert [c.id for c in diagnosis_sample(cases, 2)] == whole[:2]
+    assert [c.id for c in diagnosis_sample(cases, 3, skip=2)] == whole[2:5]
+    assert diagnosis_sample(cases, 3, skip=6) == []
+
+
+def test_cli_confirms_on_the_logs_outside_the_first_sample(tmp_path: Path) -> None:
+    ask = ("--diagnose", "6", "--diagnose-arms", "pinpoint+groups,tail", "--provider", "fake")
+    seen = []
+    for name, sample in (("first", ("--sample", "2")), ("second", ("--sample-skip", "2"))):
+        code, text, err = _cli(tmp_path / name, *ask, *sample)
+        assert code == 0, err
+        report = json.loads((tmp_path / name / "eval.json").read_text())
+        assert report["diagnosis"]["complete"] == len(report["cases"])
+        seen.append({c["id"] for c in report["cases"]})
+    assert "4 logs, without the first 2)" in text
+    assert (len(seen[0]), len(seen[1]), seen[0] & seen[1]) == (2, 4, set())
+    code, _, err = _cli(tmp_path, "--sample-skip", "6")
+    assert code == 2
+    assert "no labelled logs" in err
+
+
+def test_logs_with_several_failing_tests_are_also_reported_apart(
+    cases: tuple[Case, ...], tmp_path: Path
+) -> None:
+    arms = ("pinpoint+groups", "tail")
+    run = run_diagnoses(cases, DiagnoseOptions(FakeChat(), limit=6, arms=arms))
+    strata = diagnosis_report(run)["strata"]
+    sizes = {kind: deltas[0]["cases"] for kind, deltas in strata.items()}
+    assert sizes == {
+        "without failing-test groups": 6 - len(run.grouped),
+        "with failing-test groups": len(run.grouped),
+    }
+    assert 0 < len(run.grouped) < 6
+    _, text, _ = _cli(tmp_path, "--diagnose", "6", "--diagnose-arms", ",".join(arms), *FAKE)
+    assert "The same, only on logs without failing-test groups:" in text
+    # Without that arm nobody looked for groups, so there is nothing to tell apart.
+    plain = run_diagnoses(cases, DiagnoseOptions(FakeChat(), limit=6, arms=("pinpoint", "tail")))
+    assert diagnosis_report(plain)["strata"] is None

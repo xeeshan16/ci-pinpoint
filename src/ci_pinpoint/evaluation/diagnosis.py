@@ -11,9 +11,14 @@ the lines it is shown differ (an *arm*):
   ``explain`` sends by default. It differs from ``pinpoint`` only on logs that
   report two or more failing tests.
 
-Every arm goes through the same redaction, fencing, schema, repair and citation
-checks, so a difference between arms comes from the lines alone. The score is
-whether a verified citation is a line the dataset labels as the failure.
+Every arm names the steps that reported an error, as ``explain`` does, and goes
+through the same redaction, fencing, schema, repair and citation checks, so a
+difference between arms comes from the lines alone. The score is whether a
+verified citation is a line the dataset labels as the failure.
+
+When the failing-test groups are one of the arms, the differences are also given
+apart for logs that report several failing tests and for the others: the groups
+change the prompt of the first kind only.
 
 Arms are compared on the logs where every arm got an answer from the provider.
 A model that answers but never gives a usable diagnosis counts against its arm; a
@@ -53,6 +58,7 @@ from ci_pinpoint.pricing import Price
 from ci_pinpoint.providers.base import ChatModel, ProviderError
 from ci_pinpoint.providers.counting import CountingChat
 from ci_pinpoint.redact import redact_log
+from ci_pinpoint.steps import failed_steps, prompt_names
 
 log = logging.getLogger(__name__)
 
@@ -103,6 +109,8 @@ class DiagnosisRun:
     planned: int  # logs this run was asked to diagnose (its shard of the sample)
     scores: dict[str, dict[str, DiagnosisScore]] = field(default_factory=dict)
     repos: dict[str, str] = field(default_factory=dict)
+    grouped: set[str] = field(default_factory=set)  # cases that showed failing-test groups
+    named: set[str] = field(default_factory=set)  # cases whose prompt named a failed step
     provider_errors: list[str] = field(default_factory=list)
     calls: int = 0
     reused: int = 0  # answers from the journal, or shared by arms showing the same text
@@ -115,10 +123,14 @@ class DiagnosisRun:
         return [cid for cid, by_arm in self.scores.items() if all(a in by_arm for a in self.arms)]
 
 
-def diagnosis_sample(cases: Sequence[Case], limit: int) -> list[Case]:
-    """A deterministic, repository-spread sample: cases ordered by a hash of their id."""
-    ordered = sorted(cases, key=lambda c: hashlib.sha256(c.id.encode()).hexdigest())
-    return ordered[: max(0, limit)]
+def diagnosis_sample(cases: Sequence[Case], limit: int | None, skip: int = 0) -> list[Case]:
+    """A deterministic, repository-spread sample: cases ordered by a hash of their id.
+
+    ``skip`` leaves out the first cases of that order, so a second sample can be
+    drawn that shares no log with the first.
+    """
+    ordered = sorted(cases, key=lambda c: hashlib.sha256(c.id.encode()).hexdigest())[skip:]
+    return ordered if limit is None else ordered[: max(0, limit)]
 
 
 def excerpt_of(log_: NormalizedLog, strategy: Strategy, budget: int) -> Excerpt:
@@ -139,6 +151,7 @@ class Ask:
 
     excerpt: Excerpt
     groups: GroupsPrompt | None = None
+    steps: tuple[str, ...] = ()  # the failed steps named in the prompt, the same for every arm
 
     def shown(self) -> set[int]:
         return self.excerpt.line_numbers() | set(self.groups.lines if self.groups else ())
@@ -149,18 +162,19 @@ def build_asks(
 ) -> dict[str, Ask]:
     """The excerpt (and failing-test groups) each arm shows for one redacted log."""
     asks: dict[str, Ask] = {}
+    steps = tuple(failed_steps(log_))
     own: Excerpt | None = None
     for arm in arms:
         if arm == "tail":
-            asks[arm] = Ask(excerpt_of(log_, TailStrategy(), budget))
+            asks[arm] = Ask(excerpt_of(log_, TailStrategy(), budget), steps=steps)
         elif arm == "grep":
-            asks[arm] = Ask(excerpt_of(log_, GrepStrategy(), budget))
+            asks[arm] = Ask(excerpt_of(log_, GrepStrategy(), budget), steps=steps)
         elif arm in ("pinpoint", "pinpoint+groups"):
             own = own or build_excerpt(log_, budget, ranker)
             groups = None
             if arm == "pinpoint+groups":
                 groups = groups_prompt(failure_report(log_), log_.by_number())
-            asks[arm] = Ask(own, groups)
+            asks[arm] = Ask(own, groups, steps)
         else:
             raise ValueError(f"unknown arm {arm!r}; use {', '.join(ARM_NAMES)}")
     return asks
@@ -168,7 +182,7 @@ def build_asks(
 
 def ask_key(case: Case, ask: Ask, options: DiagnoseOptions) -> str:
     """Identifies an answer: the same key means the model was asked the same question."""
-    parts = {
+    parts: dict[str, object] = {
         "case": case.id,
         "provider": options.chat.provider,
         "model": options.chat.model,
@@ -179,6 +193,8 @@ def ask_key(case: Case, ask: Ask, options: DiagnoseOptions) -> str:
         "excerpt": render_excerpt(ask.excerpt),
         "groups": ask.groups.text if ask.groups else None,
     }
+    if ask.steps:  # left out when empty, so answers to prompts without steps keep their key
+        parts["failed_steps"] = prompt_names(ask.steps)
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:24]
 
 
@@ -233,6 +249,7 @@ def _score(
             log_,
             ask.excerpt,
             source=case.id,
+            failed_steps=list(ask.steps),
             max_output_tokens=options.max_output_tokens,
             repair_attempts=options.repair_attempts,
             groups=ask.groups,
@@ -306,6 +323,10 @@ def run_diagnoses(
         # The same redaction as ``explain``: line numbers are unchanged, so labels still apply.
         log_, _ = redact_log(normalize(case.text()))
         asks = build_asks(log_, options.arms, options.budget, options.ranker)
+        if any(ask.groups for ask in asks.values()):
+            out.grouped.add(case.id)
+        if any(ask.steps for ask in asks.values()):
+            out.named.add(case.id)
         for arm, ask in asks.items():
             key = ask_key(case, ask, options)
             if key in known:
@@ -411,13 +432,14 @@ def cited_delta(
     a: str,
     b: str,
     *,
+    only: Callable[[str], bool] = lambda _: True,  # which cases to compare on, by id
     samples: int = BOOTSTRAP_SAMPLES,
     seed: int = BOOTSTRAP_SEED,
 ) -> CitedDelta:
     by_repo: dict[str, list[int]] = defaultdict(list)
     only_a: list[str] = []
     only_b: list[str] = []
-    for cid in run.complete():
+    for cid in filter(only, run.complete()):
         got_a, got_b = run.scores[cid][a].cited_label, run.scores[cid][b].cited_label
         by_repo[run.repos[cid]].append(int(got_a) - int(got_b))
         if got_a and not got_b:
@@ -459,13 +481,29 @@ def arm_pairs(arms: Sequence[str]) -> list[tuple[str, str]]:
     return pairs + [(a, b) for i, a in enumerate(tools) for b in tools[:i]]
 
 
+def _strata(run: DiagnosisRun) -> dict[str, list[dict[str, Any]]] | None:
+    """The differences apart for logs with and without failing-test groups to show."""
+    if "pinpoint+groups" not in run.arms:
+        return None
+    kinds: dict[str, Callable[[str], bool]] = {
+        "without failing-test groups": lambda cid: cid not in run.grouped,
+        "with failing-test groups": lambda cid: cid in run.grouped,
+    }
+    return {
+        kind: [asdict(cited_delta(run, a, b, only=only)) for a, b in arm_pairs(run.arms)]
+        for kind, only in kinds.items()
+    }
+
+
 def diagnosis_report(run: DiagnosisRun) -> dict[str, Any]:
     """The JSON form of a run (per-case answers are added to the cases by the caller)."""
     return {
         "arms": {arm: asdict(summarise_diagnoses(run, arm)) for arm in run.arms},
         "deltas": [asdict(cited_delta(run, a, b)) for a, b in arm_pairs(run.arms)],
+        "strata": _strata(run),
         "planned": run.planned,
         "complete": len(run.complete()),
+        "steps_named": len(run.named & set(run.complete())),
         "provider_errors": run.provider_errors,
         "model_calls": run.calls,
         "answers_reused": run.reused,

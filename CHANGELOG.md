@@ -36,6 +36,9 @@ All notable changes to this project are documented here. The format follows
   is compared by its raw host. Present since v0.1.0, found by the 200-log model evaluation.
 
 ### Changed
+- `eval --diagnose` names the steps that reported an error in every arm, as `explain` does, so
+  the evaluation asks the model the question users ask. A test compares the two prompts.
+  Answers recorded for logs without a named step are still reused; the others are asked again.
 - In `eval.json`, `diagnosis` now holds one summary per arm (`diagnosis.arms.pinpoint` is the
   former content), and a failed diagnosis counts the tokens it used. A provider error leaves
   the log out of the rates and is listed, instead of counting as a wrong answer.
@@ -46,6 +49,10 @@ All notable changes to this project are documented here. The format follows
   the setting is part of the cache key, so briefs cached with it off are not reused.
 
 ### Added
+- `eval --sample-skip N` leaves out the first N logs of the sample order, so a result can be
+  confirmed on logs no earlier run used (`skip` in the `model-eval` workflow). With the
+  `pinpoint+groups` arm, differences are also reported apart for logs with and without several
+  failing tests.
 - `scripts/misses_report.py`: for a finished `eval --diagnose` report, what each diagnosis
   cited instead of the labelled line it was shown, how often the highest-scored lines would
   have hit one, and the excerpt text that many repositories share. No model. The `model-eval`

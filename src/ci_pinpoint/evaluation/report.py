@@ -43,6 +43,7 @@ class RunInfo:
     diagnose_shard: str | None = None
     reranker: str | None = None
     sample: int | None = None
+    sample_skip: int = 0
     rerank_stats: dict[str, float] | None = None
 
 
@@ -94,6 +95,7 @@ def build_report(
             "diagnose_shard": info.diagnose_shard,
             "reranker": info.reranker,
             "sample": info.sample,
+            "sample_skip": info.sample_skip,
         },
         "rerank": info.rerank_stats,
         "logs_with_instruction_like_lines": sum(1 for r in results if r.instruction_like_lines),
@@ -133,6 +135,20 @@ def _pct(value: float) -> str:
     return f"{100 * value:.1f}%"
 
 
+def _cited_delta_markdown(d: dict[str, Any]) -> str:
+    interval = (
+        f"[{100 * d['low']:+.1f}, {100 * d['high']:+.1f}]"
+        if d["low"] is not None
+        else "(too few repositories for an interval)"
+    )
+    return (
+        f"- {ARM_LABELS.get(d['a'], d['a'])} vs {ARM_LABELS.get(d['b'], d['b'])}: "
+        f"{100 * d['mean']:+.1f} points {interval} on {d['cases']} logs, "
+        f"repositories: {d['repos']}; only the first cites one in "
+        f"{len(d['only_a'])}, only the second in {len(d['only_b'])}"
+    )
+
+
 def _diagnosis_markdown(report: dict[str, Any]) -> list[str]:
     diag, st = report["diagnosis"], report["settings"]
     shard = f", shard {st['diagnose_shard']}" if st.get("diagnose_shard") else ""
@@ -140,7 +156,7 @@ def _diagnosis_markdown(report: dict[str, Any]) -> list[str]:
         "",
         f"Model diagnosis of {diag['complete']} logs ({st['provider']} / {st['model']}, budget "
         f"{st['main_budget']}{shard}). Every row is the same model, prompt and checks; only the "
-        "lines shown differ:",
+        f"lines shown differ. A failed step is named in {diag['steps_named']} logs, in every row:",
         "",
         "| the model is shown | cites a labelled line | a labelled line was shown "
         "| verified diagnosis | citation precision | no usable diagnosis "
@@ -162,18 +178,11 @@ def _diagnosis_markdown(report: dict[str, Any]) -> list[str]:
             "interval, resampling repositories):",
             "",
         ]
-    for d in diag["deltas"]:
-        interval = (
-            f"[{100 * d['low']:+.1f}, {100 * d['high']:+.1f}]"
-            if d["low"] is not None
-            else "(too few repositories for an interval)"
-        )
-        out.append(
-            f"- {ARM_LABELS.get(d['a'], d['a'])} vs {ARM_LABELS.get(d['b'], d['b'])}: "
-            f"{100 * d['mean']:+.1f} points {interval} on {d['cases']} logs, "
-            f"repositories: {d['repos']}; only the first cites one in "
-            f"{len(d['only_a'])}, only the second in {len(d['only_b'])}"
-        )
+    out += [_cited_delta_markdown(d) for d in diag["deltas"]]
+    for kind, deltas in (diag.get("strata") or {}).items():
+        shown = [_cited_delta_markdown(d) for d in deltas if d["cases"]]
+        if shown:
+            out += ["", f"The same, only on logs {kind}:", "", *shown]
     cost = f", estimated cost ${diag['cost_usd']:.4f}" if diag["cost_usd"] else ""
     out += [
         "",
@@ -199,6 +208,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     out = [
         f"### ci-pinpoint eval: {ds['name']} ({ds['split']} split, {ds['cases']} logs"
         + (", deterministic sample" if st.get("sample") else "")
+        + (f", without the first {st['sample_skip']}" if st.get("sample_skip") else "")
         + ")",
         "",
         f"Token budget {main} per log; every strategy is held to the same budget and the "

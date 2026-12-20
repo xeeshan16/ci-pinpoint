@@ -13,6 +13,9 @@ on:
       logs:
         description: logs to diagnose (a deterministic sample of the split)
         default: "200"
+      skip:
+        description: leave out the first N logs of the sample order (e.g. 200 = logs no earlier 200-log run used)
+        default: "0"
       split:
         description: repository split (all, dev, test)
         default: test
@@ -42,6 +45,7 @@ permissions:
 
 env:
   LOGS: ${{ inputs.logs }}
+  SKIP: ${{ inputs.skip }}
   SPLIT: ${{ inputs.split }}
   ARMS: ${{ inputs.arms }}
   SHARDS: ${{ inputs.shards }}
@@ -103,7 +107,7 @@ jobs:
         run: |
           mkdir -p reports/eval
           if [ -d earlier ]; then cat earlier/shard-*/diagnoses.jsonl > reports/eval/diagnoses.jsonl; fi
-          uv run ci-pinpoint eval --fetch --data .data/logchunks --split "$SPLIT" --sample "$LOGS" \
+          uv run ci-pinpoint eval --fetch --data .data/logchunks --split "$SPLIT" --sample "$LOGS" --sample-skip "$SKIP" \
             --budgets "$CI_PINPOINT_BUDGET_TOKENS" --diagnose "$LOGS" --diagnose-arms "$ARMS" \
             --provider ollama --model "$MODEL" --shard "${{ matrix.shard }}/$SHARDS" --resume --out reports/eval
       - uses: actions/upload-artifact@v4
@@ -137,7 +141,7 @@ jobs:
         run: |
           mkdir -p reports/eval
           cat shards/shard-*/diagnoses.jsonl > reports/eval/diagnoses.jsonl
-          uv run ci-pinpoint eval --fetch --data .data/logchunks --split "$SPLIT" --sample "$LOGS" \
+          uv run ci-pinpoint eval --fetch --data .data/logchunks --split "$SPLIT" --sample "$LOGS" --sample-skip "$SKIP" \
             --budgets "$CI_PINPOINT_BUDGET_TOKENS" --diagnose "$LOGS" --diagnose-arms "$ARMS" \
             --provider ollama --model "$MODEL" --from-journal --out reports/eval
           cat reports/eval/eval.md >> "$GITHUB_STEP_SUMMARY"

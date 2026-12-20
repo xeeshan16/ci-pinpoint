@@ -86,6 +86,12 @@ def _shard(value: str) -> tuple[int, int]:
     raise argparse.ArgumentTypeError(f"expected I/N with 1 <= I <= N, got {value!r}")
 
 
+def _count(value: str) -> int:
+    if value.isdecimal():
+        return int(value)
+    raise argparse.ArgumentTypeError(f"expected a number of logs, got {value!r}")
+
+
 def _positive_usd(value: str) -> float:
     try:
         amount = float(value)
@@ -173,6 +179,14 @@ def add_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None
         type=int,
         metavar="N",
         help="a deterministic, repository-spread sample of N logs (for slow model strategies)",
+    )
+    ev.add_argument(
+        "--sample-skip",
+        type=_count,
+        default=0,
+        metavar="N",
+        help="leave out the first N logs of the sample order, e.g. to confirm on fresh logs a "
+        "result measured with --sample N",
     )
     ev.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="worker processes")
     ev.add_argument("--out", type=Path, default=Path("reports/eval"), help="report directory")
@@ -277,8 +291,9 @@ def run_eval(args: argparse.Namespace, env: Mapping[str, str], out: TextIO, err:
         strategies = build_strategies(names, ranker, llm_ranker)
         options = _diagnose_options(args, env, settings, chat, ranker)
         dataset = _load(args, env)
-        if args.sample:
-            dataset = replace(dataset, cases=tuple(diagnosis_sample(dataset.cases, args.sample)))
+        if args.sample or args.sample_skip:
+            picked = diagnosis_sample(dataset.cases, args.sample or None, args.sample_skip)
+            dataset = replace(dataset, cases=tuple(picked))
     except (ConfigError, DatasetError, ValueError) as exc:
         print(f"ci-pinpoint: {exc}", file=err)
         return EXIT_USAGE
@@ -313,6 +328,7 @@ def run_eval(args: argparse.Namespace, env: Mapping[str, str], out: TextIO, err:
         diagnose_shard="{}/{}".format(*args.shard) if args.shard else None,
         reranker=llm_ranker.model if llm_ranker else None,
         sample=args.sample,
+        sample_skip=args.sample_skip,
         rerank_stats=_rerank_stats(llm_ranker) if llm_ranker else None,
     )
     report = build_report(dataset, results, info, diagnoses)
