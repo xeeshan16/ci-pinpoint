@@ -72,7 +72,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .data/logchunks
-          key: logchunks-3632351-v1
+          # v2 caches the checksums of the last verified download, so a cache hit
+          # needs no Zenodo call; v1 (data only) is restored until v2 exists.
+          key: logchunks-3632351-v2
+          restore-keys: logchunks-3632351-v1
       - name: line selection vs tail and grep (dev split for tuning, test split held out)
         env:
           STRATEGIES: tail,grep,pinpoint-nofill,pinpoint

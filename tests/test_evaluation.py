@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -436,7 +437,67 @@ def test_fetch_downloads_verifies_unpacks_and_is_idempotent(tmp_path: Path) -> N
     assert (tmp_path / "LogChunks" / "logs" / "x.log").read_bytes() == b"hello\n"
     assert len(calls) == 2
     fetch_logchunks(tmp_path, client=client, api_url="https://zenodo.test/api/records/{record}")
-    assert len(calls) == 3  # metadata only: the file is present and verified
+    assert len(calls) == 2  # no network: the file matches the checksums recorded last time
+
+
+def test_fetch_works_offline_once_verified(tmp_path: Path) -> None:
+    archive = _zip({"LogChunks/logs/x.log": b"hello\n"})
+    client, _ = _zenodo(archive)
+    fetch_logchunks(tmp_path, client=client, api_url="https://zenodo.test/api/records/{record}")
+    recorded = json.loads((tmp_path / ".zenodo-3632351.json").read_text(encoding="utf-8"))
+    assert recorded["files"] == {"LogChunks.zip": f"md5:{hashlib.md5(archive).hexdigest()}"}
+    # The records API refuses the runner (CI run 51338474144): the cached copy still works,
+    # and a deleted unpacked file is restored from the verified archive.
+    (tmp_path / "LogChunks" / "logs" / "x.log").unlink()
+    (tmp_path / ".LogChunks.zip.unpacked").unlink()
+    refused = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(403)))
+    paths = fetch_logchunks(
+        tmp_path, client=refused, api_url="https://zenodo.test/api/records/{record}"
+    )
+    assert paths == [tmp_path / "LogChunks.zip"]
+    assert (tmp_path / "LogChunks" / "logs" / "x.log").read_bytes() == b"hello\n"
+
+
+def test_a_copy_from_before_the_manifest_is_used_when_zenodo_refuses(tmp_path: Path) -> None:
+    archive = _zip({"LogChunks/logs/x.log": b"hello\n"})
+    client, _ = _zenodo(archive)
+    fetch_logchunks(tmp_path, client=client, api_url="https://zenodo.test/api/records/{record}")
+    (tmp_path / ".zenodo-3632351.json").unlink()  # as cached by an older version
+    refused = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(403)))
+    api = "https://zenodo.test/api/records/{record}"
+    assert fetch_logchunks(tmp_path, client=refused, api_url=api) == [tmp_path / "LogChunks.zip"]
+    recorded = json.loads((tmp_path / ".zenodo-3632351.json").read_text(encoding="utf-8"))
+    assert recorded["files"] == {"LogChunks.zip": f"sha256:{hashlib.sha256(archive).hexdigest()}"}
+    # A tampered archive no longer matches its marker: no fallback.
+    (tmp_path / ".zenodo-3632351.json").unlink()
+    (tmp_path / "LogChunks.zip").write_bytes(b"tampered")
+    with pytest.raises(DatasetError, match="could not read Zenodo record"):
+        fetch_logchunks(tmp_path, client=refused, api_url=api)
+
+
+@pytest.mark.parametrize(
+    "corrupt",
+    [
+        lambda d: (d / "LogChunks.zip").write_bytes(b"tampered"),
+        lambda d: (d / ".zenodo-3632351.json").write_text("{not json", encoding="utf-8"),
+        lambda d: (d / ".zenodo-3632351.json").write_text(
+            '{"files": {"../LogChunks.zip": "md5:00"}}', encoding="utf-8"
+        ),
+        lambda d: (d / ".zenodo-3632351.json").write_text(
+            '{"files": {"LogChunks.zip": "nope:00"}}', encoding="utf-8"
+        ),
+    ],
+)
+def test_fetch_asks_zenodo_again_when_the_local_copy_does_not_verify(
+    tmp_path: Path, corrupt: Callable[[Path], object]
+) -> None:
+    archive = _zip({"LogChunks/logs/x.log": b"hello\n"})
+    client, calls = _zenodo(archive)
+    fetch_logchunks(tmp_path, client=client, api_url="https://zenodo.test/api/records/{record}")
+    corrupt(tmp_path)
+    fetch_logchunks(tmp_path, client=client, api_url="https://zenodo.test/api/records/{record}")
+    assert calls[2].startswith("/api/records/")
+    assert (tmp_path / "LogChunks.zip").read_bytes() == archive
 
 
 def test_fetch_rejects_a_bad_checksum(tmp_path: Path) -> None:
