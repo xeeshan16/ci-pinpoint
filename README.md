@@ -560,6 +560,12 @@ Across all 773 logs: line recall 77.0% vs 65.6% for tail (+11.4, interval +8.5 t
 On the 189-log dev split the gain over tail at 2,000 tokens is smaller and not significant
 (+2.7 points, interval -2.0 to +7.4), though larger at 500 tokens (58.8% vs 49.7%).
 
+Since then, passing tests no longer count as evidence (commit `ebf65dd`; measured at
+`07c84c8` in [CI run 51340508962](https://github.com/xeeshan16/ci-pinpoint/actions/runs/51340508962)): on the 584 held-out logs line recall stays 78.8%
+and the failure is shown in 91.8% (one log fewer); on all 773 logs line recall is 77.2%
+(+11.6 over tail, interval +8.8 to +14.5) and 82.6% at 4,000 tokens; on dev 72.6% at 2,000
+tokens (+3.7 over tail, interval -0.9 to +8.5, still not significant).
+
 On the six hand-labelled GitHub Actions logs (same run), the labelled root-cause line is
 in the excerpt for 6 of 6 logs at every budget from 500 to 4,000 tokens; `tail` shows it
 for 0 of 6 at 500 tokens and 1 of 6 at 2,000, `grep` for 1 and 5 of 6.
@@ -649,6 +655,7 @@ Reproduce it, or score your own labelled logs:
 
 ```bash
 ci-pinpoint eval --fetch                    # downloads LogChunks from Zenodo into the cache
+                                            # (later runs verify it offline)
 ci-pinpoint eval --split test --budgets 500,1000,2000,4000
 ci-pinpoint eval --dataset manifest --data tests/fixtures/logs   # any manifest.json
 ci-pinpoint eval --diagnose 20 --provider ollama                 # also score model citations
@@ -677,6 +684,13 @@ under both patterns on the logs they disagree on. Narrowing Go frames so that `t
 output (`repo_test.go:131: expected …`) is a message again changed 23 of 773 LogChunks logs;
 none lost recall and one went from 0.06 to 0.40
 ([run 49802075369](https://github.com/xeeshan16/ci-pinpoint/actions/runs/49802075369)).
+
+`scripts/verdicts_report.py` does the same for the pass-verdict rule, which scores a line
+like `test_match[npm ERR! Error: EACCES, unlink] PASSED`, `--- PASS:`, `✓ throws on …` or
+TAP's `ok 133 net-connect-handle-econnrefused` as 0 (CI runs it on every push). It silences
+1,317 lines in 80 of 773 LogChunks logs, none of them labelled; line recall at 2,000 tokens
+on those 80 logs goes from 59.8% to 61.8%, 7 logs gain and 1 loses (a Lua log, 0.33 to 0)
+([run 51340508962](https://github.com/xeeshan16/ci-pinpoint/actions/runs/51340508962)).
 
 Reports go to `reports/eval/eval.{md,json}` (per-log scores included). `--fail-under 0.75`
 makes it a CI gate on line recall.

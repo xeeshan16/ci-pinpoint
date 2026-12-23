@@ -1160,3 +1160,43 @@ Built:
 
 Verified locally: ruff, ruff format, mypy strict, 702 tests (28 new). LogChunks and the model
 ran only in CI: Zenodo and Ollama's model registry are not reachable from this sandbox.
+
+## Maintenance — 2026-12-23: passing tests are not evidence, and an eval that needs no Zenodo
+
+Why: CI was green on main in all three finished repositories. ci-pinpoint had not been touched
+since 12-20, and the roadmap's "passing tests are not evidence" item fits one milestone: the model
+cited four `test_match[npm ERR! Error: EACCES, unlink] PASSED` lines on one dev log.
+
+Built:
+
+- ebf65dd: `heuristics.PASS_VERDICT`. A line that ends in pytest's or Gradle's PASSED, SKIPPED or
+  XFAIL, unittest's and cargo's `... ok`, go test's `--- PASS:` and `ok <package>`, a check mark
+  (Jest, Mocha, testdox), Jest's `PASS`, googletest's `[ OK ]` or TAP's `ok N` scores 0. XPASS is
+  left out (strict xfail makes it a failure). `scripts/verdicts_report.py` lists the lines the rule
+  silences, how many are labelled, and recall with and without it; CI runs it on LogChunks.
+- 07c84c8: found while measuring. The eval job failed twice on a cache hit
+  (run 51338474144): `--fetch` asked Zenodo's records API for checksums on every run, and the API
+  now answers GitHub's runners with 403. A verified download now records its checksums
+  (`.zenodo-3632351.json`) and later runs check them offline; a copy cached before that is used
+  when Zenodo is unreachable if its archive matches the sha256 its unpack marker recorded after the
+  verified download. The CI cache key moved to v2 (restoring v1) so the manifest is cached.
+
+**Measured** (no model, deterministic, CI run
+[51340508962](https://github.com/xeeshan16/ci-pinpoint/actions/runs/51340508962) against
+[50646902376](https://github.com/xeeshan16/ci-pinpoint/actions/runs/50646902376) at 8f00db7):
+
+- The rule silences 1,317 lines in 80 of 773 logs (Python 606, Elixir 250, Lua 206, JavaScript
+  154, Go 46, TypeScript 40, Objective-C 12, Shell 3). None is labelled.
+- On those 80 logs, line recall at 2,000 tokens 59.8% without the rule, 61.8% with it: 7 logs
+  gained (all nvbn/thefuck, e.g. 0.07 to 0.25 and 0.50 to 1.00), 1 lost
+  (`Lua/luvit@luvit/failed/164750101`, 0.33 to 0).
+- All 773 logs: 56.0 / 70.0 / 77.2 / 82.6% at 500 / 1,000 / 2,000 / 4,000 tokens (was 56.0 / 69.5 /
+  77.0 / 82.1). Dev: 72.6% at 2,000 (was 71.6), 79.4% at 4,000 (was 77.2). Held-out test split at
+  2,000: line recall 78.8% (unchanged), failure shown 91.8% (was 92.0, one log).
+- The six GitHub Actions fixtures: 100% at every budget, as before.
+
+**Found and not fixed** (both on the roadmap): unittest's `... FAIL` / `... ERROR` score 1.0, below
+the seed threshold; and the luvit log the rule cost, which I could not read here.
+
+Verified locally: ruff, ruff format, mypy strict, 740 tests (38 new). LogChunks ran only in CI:
+Zenodo is not reachable from this sandbox.

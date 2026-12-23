@@ -19,6 +19,22 @@ All notable changes to this project are documented here. The format follows
   they are text the build printed.
 
 ### Fixed
+- Passing tests are no longer evidence. A test named after an error
+  (`test_match[npm ERR! Error: EACCES, unlink] PASSED`) scored as an npm error, and the model
+  cited four such lines on one LogChunks log. Lines that end in pytest's or Gradle's
+  `PASSED`, `SKIPPED` or `XFAIL`, unittest's and cargo's `... ok`, go test's `--- PASS:` and
+  `ok <package>`, a Jest, Mocha or testdox check mark, Jest's `PASS`, googletest's `[ OK ]`
+  and TAP's `ok N` now score 0 (`XPASS` does not, since strict xfail makes it a failure). On
+  LogChunks this silences 1,317 lines in 80 logs, none labelled; line recall on all 773 logs
+  goes from 77.0% to 77.2% at 2,000 tokens and from 82.1% to 82.6% at 4,000, and on the
+  held-out split stays 78.8%. `scripts/verdicts_report.py` reports the lines it silences and
+  recall with and without it.
+- `eval --fetch` no longer needs Zenodo once the dataset is downloaded. It asked the records
+  API on every run to learn the checksums, so a cached copy failed when Zenodo refused the
+  request (as it now does for GitHub's runners). The checksums of a verified download are
+  recorded next to the files and checked offline; a copy from an earlier version is used
+  when Zenodo is unreachable if its archive still matches the digest recorded when it was
+  unpacked.
 - A Travis step that fails inside a fold is named after its command. It was reported, to you
   and to the model, as `(top level)`, because Travis prints the exit status after the fold.
 - Travis CI's `system_info` and `worker_info` folds no longer take excerpt budget. `sudo -V`

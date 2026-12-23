@@ -26,11 +26,15 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   ([ADR 0014](adr/0014-read-the-misses-before-changing-the-prompt.md)). Next to try, one at a
   time, judged with `scripts/misses_report.py` on dev: labelling each block with its step and
   whether that step failed, or a second call that picks citations.
-- **Passing tests are not evidence.** `test_match[npm ERR! Error: EACCES, unlink] PASSED`
-  scores as an npm error, and the model cited four such lines on one dev log
-  (nvbn/thefuck 545320732). Treat a line that ends in a pass verdict as a negative, and
-  measure recall before and after. *Good first issue:* `src/ci_pinpoint/heuristics.py`
-  (`NEGATIVE`), `tests/test_heuristics.py`.
+- **unittest's and cargo's failure verdicts are weak.** `test_x (pkg.T) ... FAIL` and
+  `... ERROR` score 1.0, below the seed threshold, so they do not open a window on their
+  own (pytest's `FAILED` scores 2.75). Score them as test failures and measure with
+  `scripts/verdicts_report.py`'s approach on the Python logs. *Good first issue:*
+  `src/ci_pinpoint/heuristics.py` (`test_failure`), `tests/test_heuristics.py`.
+- **The one log the pass-verdict rule cost.** On LogChunks `Lua/luvit@luvit/failed/164750101`
+  line recall went from 0.33 to 0 at 2,000 tokens; the labelled line was presumably shown as
+  context of a passing TAP test's window (`ok 133 net-connect-handle-econnrefused`). Read the
+  log and check whether TAP's `not ok` lines need their own signal.
 - **The model-level comparison with a larger model.** `eval --diagnose-arms` can run a hosted
   model with `--max-cost` and `--resume`; only a 3B local model has been measured. It needs a
   key, or a bigger local model on a machine with a GPU. Also run calls concurrently: today
@@ -53,6 +57,13 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   clients that only speak it can connect (today the server relies on their fallback).
 
 ## Done since v0.1.0
+
+- **Passing tests are not evidence** (unreleased): a line ending in a test runner's pass
+  verdict scores 0. 1,317 lines silenced in 80 LogChunks logs, none labelled; recall on
+  those logs 59.8% to 61.8% (7 gained, 1 lost), all 773 logs 77.0% to 77.2%
+  ([run 51340508962](https://github.com/xeeshan16/ci-pinpoint/actions/runs/51340508962)).
+- **The dataset is verified offline once downloaded** (unreleased): `eval --fetch` stopped
+  depending on Zenodo's API after the first verified download.
 
 - **The evaluation asks `explain`'s question, and the gain over `tail` is confirmed**
   (unreleased): every arm names the failed steps, and on 365 held-out logs no model had been
