@@ -320,3 +320,82 @@ def test_a_timeout_in_a_travis_install_fold_is_still_shown() -> None:
     log = normalize(_travis("install"))
     shown = [line.text for block in build_excerpt(log, 2000).blocks for line in block.lines]
     assert "Password prompt timeout: 0.0 minutes" in shown
+
+
+# A passing test whose name or parameters carry error words is not evidence. The first
+# line is the shape of the four the model cited on LogChunks nvbn/thefuck 545320732.
+PASS_VERDICT_LINES = [
+    "tests/rules/test_npm.py::test_match[npm ERR! Error: EACCES, unlink] PASSED",
+    "tests/rules/test_npm.py::test_match[npm ERR! Error: EACCES, unlink] PASSED   [ 45%]",
+    "SKIPPED [1] tests/test_live.py:12: could not resolve host in sandbox",
+    "ok  \tgithub.com/pkg/errors\t0.012s",
+    "ok  \tgithub.com/acme/api/errors\t(cached)",
+    "  \u2713 throws on invalid config (3 ms)",
+    "    \u2714 should fail when the file does not exist",
+    "PASS src/errors.test.ts (5.2 s)",
+    "ok 3 - throws a TypeError on invalid input",
+    "com.acme.ClientTest > failsOnTimeout() PASSED",
+    "tests/test_net.py::test_connection_refused SKIPPED (needs a network)",
+    "test_permission_denied (tests.test_fs.FsTest) ... skipped 'cannot run as root'",
+    "test parser::tests::rejects_unknown_token ... ok",
+    "--- PASS: TestInvalidConfigIsRejected (0.01s)",
+    "[       OK ] ParserTest.RejectsInvalidInput (0 ms)",
+    "[gw1] [ 33%] PASSED tests/test_api.py::test_login_fails_with_invalid_token",
+]
+
+
+@pytest.mark.parametrize("line", PASS_VERDICT_LINES)
+def test_a_pass_verdict_is_not_evidence(line: str) -> None:
+    assert score_text(line) == (0.0, ("pass_verdict",))
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "tests/test_api.py::test_login FAILED                                      [ 50%]",
+        "FAILED tests/test_api.py::test_login - AssertionError: expected 200, got 500",
+        "--- FAIL: TestConnectionRefused (0.01s)",
+        "FAIL\tgithub.com/acme/api\t0.020s",
+        "FAIL src/errors.test.ts",
+        "  \u2715 throws on invalid config (3 ms)",
+        "[  FAILED  ] ParserTest.RejectsInvalidInput (0 ms)",
+        "com.acme.ClientTest > failsOnTimeout() FAILED",
+        "not ok 2 - throws a TypeError on invalid input",
+        "E   AssertionError: assert 'ok' == 'PASSED'",
+        "Error: build PASSED to the next stage failed",
+        # Strict xfail turns an unexpected pass into a failure, so XPASS is not a pass.
+        "tests/test_parse.py::test_known_bug XPASS (strict) unexpected pass",
+    ],
+)
+def test_failure_verdicts_still_score(line: str) -> None:
+    score, names = score_text(line)
+    assert score > 0
+    assert "pass_verdict" not in names
+
+
+def test_passing_tests_named_after_errors_do_not_seed_the_excerpt() -> None:
+    passing = [
+        f"tests/rules/test_npm.py::test_match[npm ERR! Error: EACCES, unlink {i}] PASSED"
+        for i in range(4)
+    ]
+    filler = [f"tests/rules/test_misc.py::test_case_{i} PASSED" for i in range(40)]
+    text = "\n".join(
+        [
+            "$ pytest -v",
+            *passing,
+            *filler,
+            "tests/rules/test_git_push.py::test_get_new_command FAILED",
+            "E       AssertionError: assert 'git push --set-upstream origin master' == 'git push'",
+            *[f"tests/rules/test_zz.py::test_tail_{i} PASSED" for i in range(12)],
+            "===== 1 failed, 56 passed in 3.21s =====",
+            'The command "pytest -v" exited with 1.',
+        ]
+    )
+    log = normalize(text)
+    scored = {s.line.no: s for s in score_lines(log)}
+    assert all(scored[no].score == 0.0 for no in range(2, 6))
+    # Without the leftover-budget fill, only seeded windows and the failed step's tail.
+    excerpt = build_excerpt(log, 200, fill=False)
+    shown = {line.text for block in excerpt.blocks for line in block.lines}
+    assert not shown & set(passing)
+    assert any("AssertionError" in text for text in shown)

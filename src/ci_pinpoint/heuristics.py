@@ -5,7 +5,8 @@ compiler errors, test failures, OOM kills, refused connections, "cannot" /
 "invalid" / "MISSING" phrasing and so on), adjusted by:
 
 * negative patterns that look like errors but aren't (``Failures: 0, Errors: 0``,
-  ``-Werror``, ``error_type="none"``),
+  ``-Werror``, ``error_type="none"``), and test runners' pass verdicts
+  (``test_match[npm ERR! Error: EACCES] PASSED``, ``--- PASS:``, ``✓ throws on …``),
 * the section the line sits in (the step that emitted ``##[error]`` counts more,
   runner setup and cleanup count less),
 * stack-frame dampening, so frames are context rather than evidence,
@@ -111,6 +112,29 @@ NEGATIVE = re.compile(
     r"continue-on-error|\berrexit\b|\bset -e\b|::add-matcher::|\bcorrect(?:ed)? errors?\b",
     re.IGNORECASE,
 )
+# A test runner's report that one test passed, was skipped or failed as expected. The
+# test's name may say "error" (``test_match[npm ERR! Error: EACCES, unlink] PASSED``), but
+# the line is evidence that something worked. Case-sensitive: the verdicts are printed
+# exactly like this. XPASS is left out, because ``xfail(strict=True)`` makes it a failure.
+PASS_VERDICT = re.compile(
+    # pytest -v and Gradle's test logging: the verdict ends the line, before pytest's
+    # progress (``PASSED [ 45%]``) or a skip reason in parentheses.
+    r"\s(?:PASSED|SKIPPED|XFAIL)(?:\s+\(.*\))?(?:\s+\[\s*\d+%\])?\s*$"
+    # pytest's -rA / -rs short summary and pytest-xdist: the verdict starts the line.
+    r"|^\s*(?:\[gw\d+\]\s+)?(?:\[\s*\d+%\]\s+)?(?:PASSED|XFAIL)\s+\S+::"
+    r"|^\s*SKIPPED\s+\[\d+\]\s"
+    # unittest and cargo test: ``test_x (pkg.T) ... ok``.
+    r"|\s\.\.\.\s+(?:ok|skipped\b.*|expected failure)\s*$"
+    # go test: ``--- PASS: TestX (0.00s)`` and ``ok  \tpkg\t0.01s``.
+    r"|^\s*--- (?:PASS|SKIP):\s"
+    r"|^ok\s+\S+\s+(?:\d[\d.]*m?s\b|\(cached\))"
+    # Jest, Mocha and PHPUnit's testdox print a check mark before a passing test; Jest
+    # prints PASS before a passing file; googletest brackets OK and PASSED; TAP says ok N.
+    r"|^\s*[\u2713\u2714\u221a]\s"
+    r"|^\s*PASS\s+\S"
+    r"|^\s*\[\s+(?:OK|PASSED)\s+\]"
+    r"|^\s*ok \d+\b"
+)
 # Advice that build tools print after every failure. Never the cause.
 BOILERPLATE = re.compile(
     r"Re-run Maven using the -X switch|\[Help \d+\] http|"
@@ -176,6 +200,8 @@ def score_text(text: str) -> tuple[float, tuple[str, ...]]:
         return 0.0, ("boilerplate",)
     if NEGATIVE.search(text):
         return 0.0, ("negative",)
+    if PASS_VERDICT.search(text):
+        return 0.0, ("pass_verdict",)
     names: list[str] = []
     total = 0.0
     best = 0.0
