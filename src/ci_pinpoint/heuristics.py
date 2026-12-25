@@ -7,6 +7,9 @@ compiler errors, test failures, OOM kills, refused connections, "cannot" /
 * negative patterns that look like errors but aren't (``Failures: 0, Errors: 0``,
   ``-Werror``, ``error_type="none"``), and test runners' pass verdicts
   (``test_match[npm ERR! Error: EACCES] PASSED``, ``--- PASS:``, ``✓ throws on …``),
+* test runners' failure verdicts that carry no error word of their own
+  (``test_x (pkg.T) ... FAIL``, TAP's ``not ok 134 net-connect``), which count as
+  test failures whatever the test is called,
 * the section the line sits in (the step that emitted ``##[error]`` counts more,
   runner setup and cleanup count less),
 * stack-frame dampening, so frames are context rather than evidence,
@@ -75,6 +78,9 @@ SIGNALS: tuple[Signal, ...] = (
     ),
     _sig("npm_error", r"^npm ERR!|^ERR_PNPM_|^error Command failed|^\s*ERR!", 2.5),
     _sig("panic", r"^panic:|^fatal error:|\bSIGSEGV\b|segmentation fault|core dumped", 3.0),
+    # ``thread 'tests::parses' panicked at src/lib.rs:9:5:`` is how a failing cargo test
+    # (or a crashing Rust program) states its cause; it named no signal before.
+    _sig("rust_panic", r"^\s*thread '[^']*' panicked at\b", 3.0, 0),
     _sig("oom", r"\bOOMKilled\b|out of memory|OutOfMemoryError|\bKilled\b|exit code 137", 3.0),
     _sig("timeout", r"timed?[ -]?out\b|deadline exceeded|maximum execution time", 2.0),
     _sig(
@@ -135,6 +141,21 @@ PASS_VERDICT = re.compile(
     r"|^\s*\[\s+(?:OK|PASSED)\s+\]"
     r"|^\s*ok \d+\b"
 )
+# A test runner's report that one test failed. These lines often carry no error word
+# (``test_close (tests.test_pool.PoolTest) ... ERROR``, TAP's ``not ok 134 net-connect``),
+# so without this they score 1.0 or nothing and open no window. A failure verdict is the
+# runner's judgement, so it also wins over NEGATIVE and PASS_VERDICT: a test called
+# ``test_no_errors`` that fails is still a failure. Case-sensitive, like PASS_VERDICT.
+FAIL_VERDICT = re.compile(
+    # unittest and cargo test: ``test_x (pkg.T) ... FAIL`` / ``... ERROR`` / ``... FAILED``.
+    r"\s\.\.\.\s+(?:FAIL|FAILED|ERROR|unexpected success)\s*$"
+    # TAP (node-tap, tape, prove, luvit): ``not ok 12 - name``, but not a TODO or SKIP
+    # directive, which TAP counts as not failing. Directives are case-insensitive.
+    r"|^\s*not ok\b(?![^#]*#\s*(?i:todo|skip)\b)"
+    # Test::More's diagnostic under a failing test: ``#   Failed test 'parses dates'``.
+    r"|^\s*#\s+Failed test\b"
+)
+FAIL_VERDICT_WEIGHT = 2.5  # the same as test_failure: enough to seed a window
 # Advice that build tools print after every failure. Never the cause.
 BOILERPLATE = re.compile(
     r"Re-run Maven using the -X switch|\[Help \d+\] http|"
@@ -198,13 +219,15 @@ def score_text(text: str) -> tuple[float, tuple[str, ...]]:
         return 0.0, ()
     if BOILERPLATE.search(text):
         return 0.0, ("boilerplate",)
-    if NEGATIVE.search(text):
-        return 0.0, ("negative",)
-    if PASS_VERDICT.search(text):
-        return 0.0, ("pass_verdict",)
-    names: list[str] = []
-    total = 0.0
-    best = 0.0
+    failed = FAIL_VERDICT.search(text) is not None
+    if not failed:
+        if NEGATIVE.search(text):
+            return 0.0, ("negative",)
+        if PASS_VERDICT.search(text):
+            return 0.0, ("pass_verdict",)
+    names: list[str] = ["fail_verdict"] if failed else []
+    total = FAIL_VERDICT_WEIGHT if failed else 0.0
+    best = total
     for signal in SIGNALS:
         if signal.pattern.search(text):
             names.append(signal.name)
@@ -215,10 +238,11 @@ def score_text(text: str) -> tuple[float, tuple[str, ...]]:
     # The strongest signal counts fully; the rest add a little, so one line with
     # five weak words does not beat one line with a real exception.
     score = best + 0.25 * (total - best)
-    if NON_FATAL_LEVEL.search(text[:80]):
+    # When the runner said the test failed, a log level or a warning word can't undo that.
+    if not failed and NON_FATAL_LEVEL.search(text[:80]):
         score *= 0.5
         names.append("non_fatal_level")
-    elif WARNING.search(text) and best < 2.5:
+    elif not failed and WARNING.search(text) and best < 2.5:
         score *= 0.5
         names.append("warning")
     return score, tuple(names)

@@ -2,7 +2,13 @@ from __future__ import annotations
 
 import pytest
 
-from ci_pinpoint.heuristics import STACK_FRAME, build_excerpt, score_lines, score_text
+from ci_pinpoint.heuristics import (
+    SEED_THRESHOLD,
+    STACK_FRAME,
+    build_excerpt,
+    score_lines,
+    score_text,
+)
 from ci_pinpoint.normalize import normalize
 from ci_pinpoint.tokens import (
     clip_line,
@@ -399,3 +405,64 @@ def test_passing_tests_named_after_errors_do_not_seed_the_excerpt() -> None:
     shown = {line.text for block in excerpt.blocks for line in block.lines}
     assert not shown & set(passing)
     assert any("AssertionError" in text for text in shown)
+
+
+# A failing test's verdict line often carries no error word of its own. Without
+# FAIL_VERDICT these scored 1.0 (``FAIL``/``ERROR`` as plain words) or nothing at all.
+FAIL_VERDICT_LINES = [
+    "test_close (tests.test_pool.PoolTest) ... ERROR",
+    "test_round_trip (tests.test_codec.CodecTest) ... FAIL",
+    "Round-trips a datetime with a timezone ... FAIL",  # unittest with a docstring
+    "test_flaky (tests.test_net.NetTest) ... unexpected success",
+    "test parser::tests::keeps_order ... FAILED",
+    "not ok 134 net-connect-handle-econnrefused",
+    "    not ok 2 - keeps the order of keys",  # a TAP subtest
+    "not ok 7",
+    "#   Failed test 'parses ISO dates'",
+    # The runner's verdict wins over words that usually mean success.
+    "Reports no errors on empty input ... FAIL",  # a unittest docstring
+]
+
+
+@pytest.mark.parametrize("line", FAIL_VERDICT_LINES)
+def test_a_fail_verdict_seeds_a_window(line: str) -> None:
+    score, names = score_text(line)
+    assert names[0] == "fail_verdict"
+    assert score >= SEED_THRESHOLD
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "not ok 3 - parses leap seconds # TODO not implemented",
+        "not ok 4 - talks to the database # SKIP no database here",
+        "not ok 5 - offline # skip",
+        "test_x (pkg.T) ... ok",
+        "ok 133 net-connect-handle-econnrefused",
+        "## Failed tests are retried once",  # a Markdown heading, not Test::More
+        "notok 3",
+    ],
+)
+def test_lines_that_are_not_failure_verdicts(line: str) -> None:
+    assert "fail_verdict" not in score_text(line)[1]
+
+
+def test_a_rust_panic_states_the_cause() -> None:
+    score, names = score_text("thread 'tests::parses' panicked at src/lib.rs:9:5:")
+    assert "rust_panic" in names
+    assert score >= SEED_THRESHOLD
+
+
+def test_a_tap_failure_far_above_the_tail_is_shown() -> None:
+    # TAP output with the failing test early, then many passing tests before the job
+    # ends. Nothing but ``not ok`` says which test failed.
+    lines = [f"ok {i} test-case-{i}" for i in range(1, 134)]
+    lines.append("not ok 134 parses-chunked-bodies")
+    lines += [f"ok {i} test-case-{i}" for i in range(135, 400)]
+    lines += ["1..399", "make: *** [test] Error 1"]
+    log = normalize("\n".join(lines) + "\n")
+    assert "fail_verdict" in score_lines(log)[133].signals
+    # Without the leftover-budget fill, only seeded windows and the log's tail are shown.
+    excerpt = build_excerpt(log, 500, fill=False)
+    shown = [line.text for block in excerpt.blocks for line in block.lines]
+    assert "not ok 134 parses-chunked-bodies" in shown

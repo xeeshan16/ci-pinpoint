@@ -48,8 +48,8 @@ def _case(tmp_path: Path, labels: frozenset[int]) -> Case:
 def test_silenced_lines_and_recall_with_and_without_the_rule(tmp_path: Path) -> None:
     script = _script()
     row = script.measure(_case(tmp_path, frozenset({4, 5})), 2000)
-    assert [(no, text, labelled) for no, text, labelled, _ in row.silenced] == [(2, PASSING, False)]
-    assert row.silenced[0][3] > 0
+    assert [(no, text, labelled) for no, text, labelled, _ in row.changed] == [(2, PASSING, False)]
+    assert row.changed[0][3] > 0
     assert row.recall == 1.0
     assert row.recall_without == 1.0
     assert heuristics.PASS_VERDICT is not script.NEVER  # restored
@@ -58,7 +58,7 @@ def test_silenced_lines_and_recall_with_and_without_the_rule(tmp_path: Path) -> 
 def test_a_labelled_pass_line_is_reported(tmp_path: Path) -> None:
     script = _script()
     row = script.measure(_case(tmp_path, frozenset({2})), 2000)
-    assert row.silenced[0][2] is True
+    assert row.changed[0][2] is True
 
 
 def test_report_renders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -82,4 +82,55 @@ def test_report_renders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     assert "100.0% without the rule, 100.0% with it; 0 logs changed (0 gained, 0 lost)" in md
     assert "L2 (was " in md
     data = json.loads((out / "verdicts.json").read_text(encoding="utf-8"))
-    assert data["cases"][0]["silenced"][0][0] == 2
+    assert data["cases"][0]["changed"][0][0] == 2
+
+
+def _unittest_case(tmp_path: Path, labels: frozenset[int]) -> Case:
+    lines = [
+        "$ python -m unittest -v",
+        "test_open (tests.test_pool.PoolTest) ... ok",
+        "test_close (tests.test_pool.PoolTest) ... ERROR",
+        "Reports no errors on empty input ... FAIL",  # a docstring, as unittest -v prints
+        "thread 'tests::parses' panicked at src/lib.rs:9:5:",
+        "Ran 3 tests in 0.01s",
+    ]
+    path = tmp_path / "1.log"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return Case("Python/acme@pool/failed/1", path, "acme/pool", "dev", (labels,), None, "Python")
+
+
+def test_the_fail_rule_reports_the_lines_it_raises(tmp_path: Path) -> None:
+    script = _script()
+    signals, fail_verdict = heuristics.SIGNALS, heuristics.FAIL_VERDICT
+    row = script.measure(_unittest_case(tmp_path, frozenset({3})), 2000, rule="fail")
+    assert [(no, labelled) for no, _, labelled, _ in row.changed] == [
+        (3, True),
+        (4, False),
+        (5, False),
+    ]
+    assert row.changed[1][3] == 0.0  # NEGATIVE used to silence a failing test
+    assert row.recall == 1.0
+    assert heuristics.SIGNALS is signals  # restored
+    assert heuristics.FAIL_VERDICT is fail_verdict
+
+
+def test_the_fail_report_renders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    script = _script()
+    case = _unittest_case(tmp_path, frozenset({3}))
+
+    class _Dataset:
+        name = "test"
+        cases = (case,)
+        citation = "test data."
+        license = "MIT"
+
+    monkeypatch.setattr(script, "load_logchunks", lambda _p, _s: _Dataset())
+    out = tmp_path / "out"
+    assert script.main(["--rule", "fail", "--data", str(tmp_path), "--out", str(out)]) == 0
+    md = (out / "fail-verdicts.md").read_text(encoding="utf-8")
+    assert md.startswith("### Failure-verdict lines on test (1 logs, no model)")
+    assert "| Python | 1 | 1 | 3 | 1 |" in md
+    assert "L3 (was 1.00, labelled)" in md
+    data = json.loads((out / "fail-verdicts.json").read_text(encoding="utf-8"))
+    assert data["rule"] == "fail"
+    assert "panicked at" in data["pattern"]
