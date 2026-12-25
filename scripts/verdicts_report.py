@@ -107,11 +107,15 @@ class CaseVerdicts:
     changed: list[tuple[int, str, bool, float]] = field(default_factory=list)
     recall: float | None = None
     recall_without: float | None = None
+    # Labelled lines shown only without the rule, and only with it: (line, text).
+    hidden: list[tuple[int, str]] = field(default_factory=list)
+    revealed: list[tuple[int, str]] = field(default_factory=list)
 
 
-def _recall(case: Case, log: NormalizedLog, budget: int) -> float:
+def _recall(case: Case, log: NormalizedLog, budget: int) -> tuple[float, frozenset[int]]:
+    """Line recall, and the labelled lines the selection shows."""
     selection = PinpointStrategy().select(log, [budget])[budget]
-    return score(case, log, selection).recall
+    return score(case, log, selection).recall, selection.lines & case.label_lines
 
 
 def measure(case: Case, budget: int, text: str | None = None, rule: str = "pass") -> CaseVerdicts:
@@ -130,9 +134,12 @@ def measure(case: Case, budget: int, text: str | None = None, rule: str = "pass"
         if before != after:
             result.changed.append((line.no, line.text, line.no in labels, before))
     if result.changed:
-        result.recall = _recall(case, log, budget)
+        result.recall, shown = _recall(case, log, budget)
         with disable():
-            result.recall_without = _recall(case, log, budget)
+            result.recall_without, shown_without = _recall(case, log, budget)
+        text_of = {line.no: line.text for line in log.lines}
+        result.hidden = [(no, text_of[no]) for no in sorted(shown_without - shown)]
+        result.revealed = [(no, text_of[no]) for no in sorted(shown - shown_without)]
     return result
 
 
@@ -191,6 +198,16 @@ def render(rows: list[CaseVerdicts], dataset: Dataset, budget: int, rule: str = 
         if diffs:
             out += ["", "| log | without the rule | with it |", "|---|---|---|"]
             out += [f"| `{r.id}` | {r.recall_without:.2f} | {r.recall:.2f} |" for r in diffs]
+        lost = [r for r in diffs if (r.recall or 0.0) < (r.recall_without or 0.0)]
+        if lost:
+            out += [
+                "",
+                "In the logs that lost, the rule's lines and the labelled lines no longer shown:",
+            ]
+            for r in lost:
+                out += ["", f"- `{r.id}`"]
+                out += [f"  - {verb} L{no}: `{_clip(text)}`" for no, text, _, _ in r.changed[:5]]
+                out += [f"  - hidden L{no}: `{_clip(text)}`" for no, text in r.hidden[:5]]
         lines = [(row, s) for row in changed for s in row.changed]
         lines.sort(key=lambda item: (not item[1][2], -item[1][3]))  # labelled first
         out += [
@@ -233,6 +250,8 @@ def main(argv: list[str] | None = None) -> int:
                 "changed": r.changed,
                 "recall": r.recall,
                 "recall_without": r.recall_without,
+                "hidden": r.hidden,
+                "revealed": r.revealed,
             }
             for r in rows
             if r.changed

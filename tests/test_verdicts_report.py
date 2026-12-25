@@ -134,3 +134,25 @@ def test_the_fail_report_renders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     data = json.loads((out / "fail-verdicts.json").read_text(encoding="utf-8"))
     assert data["rule"] == "fail"
     assert "panicked at" in data["pattern"]
+
+
+def test_a_log_that_lost_lists_the_lines_it_no_longer_shows() -> None:
+    script = _script()
+    row = script.CaseVerdicts(
+        id="Lua/acme@face/failed/2",
+        language="Lua",
+        changed=[(40, "test_represent (tests.FaceTest) ... ERROR", False, 1.0)],
+        recall=0.5,
+        recall_without=1.0,
+        hidden=[(90, "IOError: [Errno 2] No such file or directory: 'models/dlib.dat'")],
+    )
+
+    class _Dataset:
+        name = "test"
+        citation = "test data."
+        license = "MIT"
+
+    md = script.render([row], _Dataset(), 2000, "fail")
+    assert "1 logs changed (0 gained, 1 lost)" in md
+    assert "  - raised L40: `test_represent (tests.FaceTest) ... ERROR`" in md
+    assert "  - hidden L90: `IOError: [Errno 2] No such file or directory: 'models/dlib.dat'`" in md
