@@ -18,7 +18,26 @@ All notable changes to this project are documented here. The format follows
   long names and lists are cut. These names stand in front of the fenced log, and in a log file
   they are text the build printed.
 
+### Added
+- Failing TAP tests are grouped by cause (tape, node-tap, prove and other TAP producers):
+  the cause comes from the YAML block (`expected:`/`actual:`, `wanted:`/`found:`,
+  `message:`) or from Test::More's `got:`/`expected:` diagnostics. TODO and SKIP results are
+  not failures, and a node-tap parent whose subtest was reported is not counted again. On
+  LogChunks, failing tests are now found in 86 logs instead of 72 (TAP 14), and the largest
+  group's cause line is in the 2,000-token excerpt in 60 of them.
+- `scripts/verdicts_report.py --rule fail` reports the lines the failure-verdict rule raises,
+  and for every log that loses recall, the labelled lines it no longer shows.
+
 ### Fixed
+- Failure verdicts and crash lines with no error word now seed the excerpt: TAP's `not ok`
+  (it scored 0), Test::More's `#   Failed test`, unittest's `... unexpected success`, Rust's
+  `thread '…' panicked at` and Lua's `stack traceback:`. A failure verdict also wins over
+  words that usually mean success (`not ok 5 - reports no errors`). unittest's `... FAIL` /
+  `... ERROR` list stays as it was: its `FAIL:` headers already score, and seeding the list
+  cost recall on six LogChunks logs. On LogChunks the rule raises 354 lines in 51 logs, 58
+  labelled; recall on those logs goes from 48.9% to 59.1% (19 gained, none lost), and on all
+  773 logs from 77.2% to 77.9% at 2,000 tokens. It also recovers the luvit log the
+  pass-verdict rule had cost (0 to 0.67).
 - Passing tests are no longer evidence. A test named after an error
   (`test_match[npm ERR! Error: EACCES, unlink] PASSED`) scored as an npm error, and the model
   cited four such lines on one LogChunks log. Lines that end in pytest's or Gradle's

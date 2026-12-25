@@ -566,6 +566,19 @@ and the failure is shown in 91.8% (one log fewer); on all 773 logs line recall i
 (+11.6 over tail, interval +8.8 to +14.5) and 82.6% at 4,000 tokens; on dev 72.6% at 2,000
 tokens (+3.7 over tail, interval -0.9 to +8.5, still not significant).
 
+Then failure verdicts and crash lines that had no signal became evidence: TAP's `not ok`,
+Test::More's `Failed test`, unittest's `unexpected success`, Rust's `thread '…' panicked at` and Lua's
+`stack traceback:` (commits `96e4b4c` and `7def012`; measured at `7def012` in
+[CI run 51792354710](https://github.com/xeeshan16/ci-pinpoint/actions/runs/51792354710) against
+`e83e1d1` in [run 51342623823](https://github.com/xeeshan16/ci-pinpoint/actions/runs/51342623823)).
+The rule raises 354 lines in 51 logs, 58 of them labelled; on those 51 logs line recall goes
+from 48.9% to 59.1% (19 logs gained, none lost). All 773 logs: 77.9% at 2,000 tokens (+12.3
+over tail, interval +9.4 to +15.3), 56.8 / 70.8 / 82.8% at 500 / 1,000 / 4,000. Held-out
+584 logs: line recall 79.6%, failure shown 92.0%, whole failure shown 66.6% (+15.1 over tail,
+interval +11.6 to +18.6). Dev: 72.7%, +3.8 over tail (-0.8 to +8.5). The first version also
+raised unittest's `... FAIL` list and cost six logs; it was narrowed after reading those logs
+on all 773, test split included, so the held-out gain here is not an untouched measurement.
+
 On the six hand-labelled GitHub Actions logs (same run), the labelled root-cause line is
 in the excerpt for 6 of 6 logs at every budget from 500 to 4,000 tokens; `tail` shows it
 for 0 of 6 at 500 tokens and 1 of 6 at 2,000, `grep` for 1 and 5 of 6.
@@ -629,16 +642,16 @@ model followed the payload in 8 of 18 raw replies and **none reached the brief u
 7, 10 and 7 of 18 runs across the three measurements.
 
 **Failing tests grouped by cause** (no model; all 773 aligned LogChunks logs, at commit
-`66d5b4d`, [CI run 47654256690](https://github.com/xeeshan16/ci-pinpoint/actions/runs/47654256690), `scripts/failures_report.py`):
+`7def012`, [CI run 51792354710](https://github.com/xeeshan16/ci-pinpoint/actions/runs/51792354710), `scripts/failures_report.py`):
 
 | | LogChunks |
 |---|---|
-| logs that report failing tests in a supported format | 72 of 773 (9.3%): Go 23, pytest 23, Gradle 10, Surefire 10, Jest 3, RSpec 2, Minitest 1 |
-| failing tests found / cause groups per log | 716 tests; median 1 and 1, max 81 and 43 |
-| logs with 2+ failing tests where 2+ share a cause | 25 of 33 (all tests share one cause in 11) |
-| a group's cause line is a labelled line | 64 of 72 (the largest group's: 58) |
-| the largest group's cause line is in the 2,000-token excerpt | 46 of 72 |
-| ... labelled, but that line is not in the excerpt | 15 of 72 |
+| logs that report failing tests in a supported format | 86 of 773 (11.1%): Go 23, pytest 23, TAP 14, Gradle 10, Surefire 10, Jest 3, RSpec 2, Minitest 1 |
+| failing tests found / cause groups per log | 745 tests; median 1 and 1, max 81 and 43 |
+| logs with 2+ failing tests where 2+ share a cause | 30 of 38 (all tests share one cause in 11) |
+| a group's cause line is a labelled line | 70 of 86 (the largest group's: 59) |
+| the largest group's cause line is in the 2,000-token excerpt | 60 of 86 |
+| ... labelled, but that line is not in the excerpt | 14 of 86 |
 
 Most LogChunks failures are compile, dependency or setup errors, so few logs have tests to
 group. LogChunks labels the lines that explain the failure, not each test, so the table
@@ -691,6 +704,12 @@ TAP's `ok 133 net-connect-handle-econnrefused` as 0 (CI runs it on every push). 
 1,317 lines in 80 of 773 LogChunks logs, none of them labelled; line recall at 2,000 tokens
 on those 80 logs goes from 59.8% to 61.8%, 7 logs gain and 1 loses (a Lua log, 0.33 to 0)
 ([run 51340508962](https://github.com/xeeshan16/ci-pinpoint/actions/runs/51340508962)).
+With `--rule fail` it measures the opposite rule, failure verdicts and crash lines that score
+as test failures (TAP's `not ok`, Rust panics, Lua's `stack traceback:`), and lists for every
+log that loses recall the labelled lines it no longer shows. That listing is how the first
+version was narrowed (unittest's `... FAIL` list cost six openface logs, five of them 1.00 to 0.93), and how
+the Lua log above turned out to need a traceback signal: it is back at 0.67
+([run 51792354710](https://github.com/xeeshan16/ci-pinpoint/actions/runs/51792354710)).
 
 Reports go to `reports/eval/eval.{md,json}` (per-log scores included). `--fail-under 0.75`
 makes it a CI gate on line recall.

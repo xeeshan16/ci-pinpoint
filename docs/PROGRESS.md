@@ -1200,3 +1200,44 @@ the seed threshold; and the luvit log the rule cost, which I could not read here
 
 Verified locally: ruff, ruff format, mypy strict, 740 tests (38 new). LogChunks ran only in CI:
 Zenodo is not reachable from this sandbox.
+
+## Maintenance — 2026-12-25: failure verdicts are evidence, and TAP tests are grouped
+
+Why: CI was green on main in all three finished repositories. ci-pinpoint's roadmap had two
+items the 12-23 pass-verdict work left open: unittest's and cargo's failure verdicts scoring
+below the seed threshold, and the luvit log that rule cost.
+
+Built:
+
+- 96e4b4c: `heuristics.FAIL_VERDICT`. TAP's `not ok` (not TODO or SKIP), Test::More's
+  `#   Failed test`, `... FAILED` and `... unexpected success` score as a test failure and win
+  over NEGATIVE and PASS_VERDICT; Rust's `thread '…' panicked at` gets a `rust_panic` signal.
+  `scripts/verdicts_report.py --rule fail` measures it; CI runs it on LogChunks.
+- c6029d0: failing TAP tests grouped by cause (YAML `expected`/`actual`, `wanted`/`found`,
+  `message`; Test::More `got`/`expected`), tested on real tape 5 and prove output.
+- 8634e4a: the first LogChunks run (51789756711) had 10 logs gained and 6 lost, so the report
+  now lists, for each log that lost, the labelled lines it no longer shows.
+- 7def012: what that listing showed. The six losses were unittest/nose's `... FAIL` list,
+  whose `FAIL:` headers already score, so `... FAIL` / `... ERROR` are left out. The luvit
+  log's labelled lines are a Lua error and its `stack traceback:`, which had no signal; it now
+  has one (`lua_traceback`).
+
+**Measured** (no model, deterministic, CI run
+[51792354710](https://github.com/xeeshan16/ci-pinpoint/actions/runs/51792354710) at 7def012
+against [51342623823](https://github.com/xeeshan16/ci-pinpoint/actions/runs/51342623823) at
+e83e1d1):
+
+- The rule raises 354 lines in 51 of 773 logs (VimL 251, Rust 65, JavaScript 20, Lua 10, C 4,
+  Scala 4), 58 labelled. On those 51 logs line recall at 2,000 tokens goes from 48.9% to 59.1%:
+  19 logs gained, none lost (luvit 164750101 0 to 0.67, eight more luvit logs 0.55 to 1.00).
+- All 773 logs: 56.8 / 70.8 / 77.9 / 82.8% at 500 / 1,000 / 2,000 / 4,000 tokens (was 56.0 /
+  70.0 / 77.2 / 82.6); +12.3 over tail at 2,000 (interval +9.4 to +15.3). Dev: 72.7% (was
+  72.6). Held-out test split: line recall 79.6% (was 78.8), failure shown 92.0% (91.8), whole
+  failure shown 66.6% (65.2). The rule was narrowed after reading losses on all 773 logs, test
+  split included, so that last gain is not an untouched held-out measurement.
+- Failing-test groups: found in 86 logs (was 72; TAP 14), 745 tests; the largest group's cause
+  line is in the 2,000-token excerpt in 60 (was 47).
+- The six GitHub Actions fixtures: 100% at every budget, as before.
+
+Verified locally: ruff, ruff format, mypy strict, 766 tests (26 new). LogChunks ran only in CI:
+Zenodo is not reachable from this sandbox.

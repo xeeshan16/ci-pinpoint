@@ -26,15 +26,6 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   ([ADR 0014](adr/0014-read-the-misses-before-changing-the-prompt.md)). Next to try, one at a
   time, judged with `scripts/misses_report.py` on dev: labelling each block with its step and
   whether that step failed, or a second call that picks citations.
-- **unittest's and cargo's failure verdicts are weak.** `test_x (pkg.T) ... FAIL` and
-  `... ERROR` score 1.0, below the seed threshold, so they do not open a window on their
-  own (pytest's `FAILED` scores 2.75). Score them as test failures and measure with
-  `scripts/verdicts_report.py`'s approach on the Python logs. *Good first issue:*
-  `src/ci_pinpoint/heuristics.py` (`test_failure`), `tests/test_heuristics.py`.
-- **The one log the pass-verdict rule cost.** On LogChunks `Lua/luvit@luvit/failed/164750101`
-  line recall went from 0.33 to 0 at 2,000 tokens; the labelled line was presumably shown as
-  context of a passing TAP test's window (`ok 133 net-connect-handle-econnrefused`). Read the
-  log and check whether TAP's `not ok` lines need their own signal.
 - **The model-level comparison with a larger model.** `eval --diagnose-arms` can run a hosted
   model with `--max-cost` and `--resume`; only a 3B local model has been measured. It needs a
   key, or a bigger local model on a machine with a GPU. Also run calls concurrently: today
@@ -58,6 +49,14 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Done since v0.1.0
 
+- **Failure verdicts are evidence** (unreleased): TAP's `not ok`, Test::More's `Failed test`,
+  `... unexpected success`, Rust panics and Lua tracebacks seed the excerpt. 354 lines raised
+  in 51 LogChunks logs, 58 labelled; recall on those logs 48.9% to 59.1% (19 gained, none
+  lost), all 773 logs 77.2% to 77.9%
+  ([run 51792354710](https://github.com/xeeshan16/ci-pinpoint/actions/runs/51792354710)).
+  unittest's `... FAIL` list was tried and left out: its headers already score. The luvit log
+  the pass-verdict rule cost needed Lua's `stack traceback:`, not a TAP signal.
+- **TAP failing tests are grouped by cause** (unreleased): 14 more LogChunks logs get groups.
 - **Passing tests are not evidence** (unreleased): a line ending in a test runner's pass
   verdict scores 0. 1,317 lines silenced in 80 LogChunks logs, none labelled; recall on
   those logs 59.8% to 61.8% (7 gained, 1 lost), all 773 logs 77.0% to 77.2%
@@ -143,7 +142,7 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Good first issues
 
-- **One more test report format** for failing-test groups (TAP, NUnit, xUnit.net, PHPUnit,
+- **One more test report format** for failing-test groups (NUnit, xUnit.net, PHPUnit,
   Cargo or Mocha's default reporter), with a real log snippet as the test:
   `src/ci_pinpoint/failures.py`, `tests/test_failures.py`.
 
