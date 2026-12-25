@@ -486,6 +486,114 @@ def test_minitest() -> None:
     }
 
 
+# Real output of tape 5.9 (node 22) and prove 3.48 (Perl 5.38) on two small test files,
+# with the checkout path shortened and tape's stack trimmed to two frames.
+TAPE = """
+TAP version 13
+# parses chunked bodies
+not ok 1 should be equal
+  ---
+    operator: equal
+    expected: 3
+    actual:   2
+    at: Test.<anonymous> (/app/test/body.js:2:40)
+    stack: |-
+      Error: should be equal
+          at Test.assert [as _assert] (/app/node_modules/tape/lib/test.js:586:48)
+          at Test.strictEqual (/app/node_modules/tape/lib/test.js:772:7)
+  ...
+# keeps headers
+ok 2 kept
+# rejects bad length
+not ok 3 should throw
+  ---
+    operator: throws
+    expected: /bad length/
+    actual:   undefined
+    at: Test.<anonymous> (/app/test/body.js:4:37)
+  ...
+
+1..3
+# tests 3
+# pass  1
+# fail  2
+"""
+
+# prove prints Test::More's diagnostics on stderr, so with 2>&1 they come first.
+PROVE = """
+
+#   Failed test 'parses dates'
+#   at t/date.t line 2.
+#          got: '2026'
+#     expected: '2025'
+
+#   Failed test 'rejects leap seconds'
+#   at t/date.t line 4.
+# Looks like you failed 2 tests of 3.
+t/date.t ..
+1..3
+not ok 1 - parses dates
+ok 2 - keeps zones
+not ok 3 - rejects leap seconds
+Dubious, test returned 2 (wstat 512, 0x200)
+Failed 2/3 subtests
+"""
+
+
+def test_tape_takes_the_cause_from_the_yaml_block() -> None:
+    log = normalize(_log(TAPE))
+    tests = extract_failures(log)
+    assert [(t.name, t.line, t.cause_line, t.cause) for t in tests] == [
+        ("parses chunked bodies > should be equal", 3, 6, "expected: 3 actual: 2"),
+        ("rejects bad length > should throw", 17, 20, "expected: /bad length/ actual: undefined"),
+    ]
+    assert {t.framework for t in tests} == {"tap"}
+
+
+def test_prove_uses_test_more_diagnostics_once_per_test() -> None:
+    tests = extract_failures(normalize(_log(PROVE)))
+    assert [(t.name, t.cause) for t in tests] == [
+        ("parses dates", "got: '2026' expected: '2025'"),
+        ("rejects leap seconds", "at t/date.t line 4."),
+    ]
+
+
+def test_node_tap_reports_the_subtest_not_its_parent_and_skips_todo() -> None:
+    tests = extract_failures(
+        normalize(
+            _log(
+                """
+                TAP version 14
+                # Subtest: date parsing
+                    ok 1 - keeps zones
+                    not ok 2 - parses dates
+                      ---
+                      found: 2026
+                      wanted: 2025
+                      ...
+                    1..2
+                not ok 1 - date parsing # time=12ms
+                not ok 2 - flaky network call # TODO retry later
+                not ok 3 - offline # SKIP no network
+                not ok 4 - closes the socket
+                1..4
+                """
+            )
+        )
+    )
+    assert [(t.name, t.cause) for t in tests] == [
+        ("parses dates", "found: 2026 wanted: 2025"),
+        ("closes the socket", "not ok 4 - closes the socket"),
+    ]
+
+
+def test_a_tape_name_does_not_outlive_the_tap_stream() -> None:
+    tests = extract_failures(
+        normalize(_log("# install dependencies\nnpm ci\nnot ok 1 should be truthy\n"))
+    )
+    assert [t.name for t in tests] == ["should be truthy"]
+
+
 def test_no_failures_and_passing_summaries() -> None:
     assert (
         _report(

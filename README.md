@@ -217,7 +217,7 @@ asserts on that message, so it is listed apart. The excerpt already contained th
 from it.
 
 Read from Maven Surefire/Failsafe (JUnit 4 and 5), Gradle, pytest, unittest, Go, Jest,
-Vitest, RSpec and Minitest output. The cause is the root of a Java exception chain (the last
+Vitest, RSpec, Minitest and TAP (tape, node-tap, prove) output. The cause is the root of a Java exception chain (the last
 `Caused by:`), the exception a Python traceback ends with, or the first message under the
 test. Causes are grouped with numbers, hashes, timestamps and ids masked, except assertion
 messages, which must match exactly: two different `expected 3 but was 4` failures are two

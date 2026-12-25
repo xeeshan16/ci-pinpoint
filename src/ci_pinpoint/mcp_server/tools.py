@@ -353,7 +353,7 @@ class Toolbox:
                 parts.append(
                     f"## {job.label}: no failing tests found\n"
                     "The log reports no test failures in a format ci-pinpoint reads (Surefire, "
-                    "Gradle, pytest, unittest, Go, Jest, Vitest, RSpec, Minitest). Use "
+                    "Gradle, pytest, unittest, Go, Jest, Vitest, RSpec, Minitest, TAP). Use "
                     "diagnose_run or get_excerpt instead."
                 )
                 continue
@@ -490,7 +490,7 @@ class Toolbox:
                 "each cause with the log line that states it. No model call (fast). Use when "
                 "many tests failed, to fix them one cause at a time: 19 failures with one "
                 "shared cause need one fix. Reads Surefire, Gradle, pytest, unittest, Go, "
-                "Jest, Vitest, RSpec and Minitest output.",
+                "Jest, Vitest, RSpec, Minitest and TAP output.",
                 input_schema={
                     "type": "object",
                     "properties": {**common},

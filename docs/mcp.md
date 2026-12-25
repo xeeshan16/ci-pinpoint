@@ -11,7 +11,7 @@ context.
 |---|---|---|
 | `diagnose_run` | summary, root cause, evidence lines (each checked against the log), suggested fix; the category is labelled a hint | yes |
 | `get_excerpt` | the lines ci-pinpoint selects as the likely failure, within a token budget | no |
-| `list_failures` | the failing tests, grouped by the cause they share, each cause with the line that states it (Surefire, Gradle, pytest, unittest, Go, Jest, Vitest, RSpec, Minitest) | no |
+| `list_failures` | the failing tests, grouped by the cause they share, each cause with the line that states it (Surefire, Gradle, pytest, unittest, Go, Jest, Vitest, RSpec, Minitest, TAP) | no |
 | `search_log` | regex (or literal) matches over the whole normalised log, with line numbers and context | no |
 | `get_log_lines` | a range of lines, e.g. around a cited `L1234`, at most 300 at a time | no |
 

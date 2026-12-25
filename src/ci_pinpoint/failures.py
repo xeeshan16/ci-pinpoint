@@ -15,7 +15,11 @@ Supported report formats, each read from the plain log text:
 * Python unittest: ``FAIL: test (module.Class)`` blocks;
 * Go: ``--- FAIL: TestX`` with its messages (before it under ``-v``, after it without);
 * Jest (``\u25cf suite name test name`` headers) and Vitest (``FAIL  file > suite > test``) blocks;
-* RSpec (``1) description`` / ``Failure/Error:``) and Minitest (``1) Failure:``).
+* RSpec (``1) description`` / ``Failure/Error:``) and Minitest (``1) Failure:``);
+* TAP (tape, node-tap, prove and anything else that prints ``not ok N``), with the
+  cause from its YAML block (``expected:`` / ``actual:``, ``wanted:`` / ``found:``,
+  ``message:``) or from Test::More's ``#   Failed test`` diagnostics (``got:`` /
+  ``expected:``); a TODO or SKIP directive is not a failure.
 
 The cause of one failure is, in order of preference: the last ``Caused by:``
 line of a Java chain (the root of the chain), the exception line a Python
@@ -459,6 +463,101 @@ def _ruby(lines: Sequence[LogLine]) -> list[_Failure]:
     return out
 
 
+# --- TAP ------------------------------------------------------------------------------
+
+_TAP_NOT_OK = re.compile(
+    r"^(?P<indent>\s*)not ok\b(?:\s+\d+)?(?:\s+-)?\s*(?P<desc>[^#]*?)\s*(?:#.*)?$"
+)
+_TAP_DIRECTIVE = re.compile(r"#\s*(?:todo|skip)\b", re.IGNORECASE)
+_TAP_OK = re.compile(r"^\s*ok\b")
+# Lines a TAP stream is made of: results, YAML and subtests (indented), comments, the plan.
+_TAP_LINE = re.compile(r"^\s*(?:not )?ok\b|^\s|^#|^$|^1\.\.\d+|^TAP version|^Bail out!")
+_TAP_YAML_START = re.compile(r"^\s+---\s*$")
+_TAP_YAML_END = re.compile(r"^\s+\.\.\.\s*$")
+_TAP_MESSAGE = re.compile(r"^\s+message:\s*\S")
+_TAP_EXPECTED = re.compile(r"^\s+(?:expected|wanted|found|actual):\s*\S")
+# tape prints the test's name as a comment before its assertions; not its summary lines.
+_TAP_COMMENT = re.compile(r"^# (?!tests\b|pass\b|fail\b|ok\b|Subtest:)(?P<name>\S.*?)\s*$")
+# Test::More: ``#   Failed test 'parses dates'`` / ``#   at t/date.t line 2.`` / ``#  got: …``.
+_TAP_MORE = re.compile(r"^#\s+Failed test\s+(?:'(?P<q>.*)'|(?P<plain>.*?))\s*$")
+_TAP_MORE_AT = re.compile(r"^#\s+at .+ line \d+\.?\s*$")
+_TAP_MORE_GOT = re.compile(r"^#\s+(?:got|expected):")
+_TAP_MORE_END = re.compile(r"^#\s+(?:Failed test\b|Looks like you)|^\s*(?:not )?ok\b|^[^#\s]")
+
+
+def _tap_yaml_cause(lines: Sequence[LogLine], i: int) -> tuple[LogLine, str] | None:
+    """The cause in the YAML block that follows a ``not ok`` line, if it has one."""
+    if i + 1 >= len(lines) or not _TAP_YAML_START.match(lines[i + 1].text):
+        return None
+    block = _until(lines, i + 1, lambda ln: bool(_TAP_YAML_END.match(ln.text)))
+    for j, line in enumerate(block):
+        if _TAP_MESSAGE.match(line.text):
+            return line, _clip(line.text.strip())
+        if _TAP_EXPECTED.match(line.text):
+            following = [ln for ln in block[j + 1 : j + 2] if _TAP_EXPECTED.match(ln.text)]
+            return line, _joined(line, following, 1, force=bool(following))
+    return None
+
+
+def _test_more(lines: Sequence[LogLine]) -> list[_Failure]:
+    out: list[_Failure] = []
+    for i, line in enumerate(lines):
+        m = _TAP_MORE.match(line.text)
+        if not m:
+            continue
+        name = (m["q"] if m["q"] is not None else m["plain"]) or f"line {line.no}"
+        block = _until(lines, i, lambda ln: bool(_TAP_MORE_END.match(ln.text)))
+        got = [j for j, ln in enumerate(block) if _TAP_MORE_GOT.match(ln.text)]
+        if got:
+            cause = block[got[0]]
+            pair = block[got[0] : got[0] + 2]
+            text = _clip(" ".join(ln.text.lstrip("#").strip() for ln in pair))
+        else:
+            at = next((ln for ln in block if _TAP_MORE_AT.match(ln.text)), None)
+            cause = at or line
+            text = _clip(cause.text.lstrip("# ").strip())
+        out.append(_Failure(name, "tap", line.no, cause.no, text))
+    return out
+
+
+def _tap(lines: Sequence[LogLine]) -> list[_Failure]:
+    """``not ok`` results. A subtest's parent (node-tap indents subtests and then fails
+    the parent too) is left out when one of its subtests was reported, so one broken
+    assertion is one failure."""
+    out = _test_more(lines)
+    named = {f.name for f in out}
+    comment = ""  # tape's current test name, from the comment before its assertions
+    reported: set[int] = set()  # indents of subtests reported since their parent
+    for i, line in enumerate(lines):
+        text = line.text
+        c = _TAP_COMMENT.match(text)
+        if c and not _TAP_MORE.match(text):
+            comment = c["name"]
+            continue
+        if not _TAP_LINE.match(text):
+            comment = ""  # back to the build's own output: the name no longer applies
+        m = _TAP_NOT_OK.match(text)
+        if not m:
+            if _TAP_OK.match(text):
+                depth = len(text) - len(text.lstrip())
+                reported = {d for d in reported if d <= depth}
+            continue
+        depth = len(m["indent"])
+        children = {d for d in reported if d > depth}
+        reported -= children
+        if children or _TAP_DIRECTIVE.search(text):
+            continue
+        desc = m["desc"] or f"test at line {line.no}"
+        if desc in named:
+            continue  # Test::More already reported it with its diagnostics
+        name = f"{comment} > {desc}" if comment and comment != desc else desc
+        found = _tap_yaml_cause(lines, i)
+        cause, cause_text = found if found else (line, _clip(text.strip()))
+        out.append(_Failure(name, "tap", line.no, cause.no, cause_text))
+        reported.add(depth)
+    return out
+
+
 _PARSERS: tuple[Callable[[Sequence[LogLine]], list[_Failure]], ...] = (
     _surefire,
     _gradle,
@@ -468,6 +567,7 @@ _PARSERS: tuple[Callable[[Sequence[LogLine]], list[_Failure]], ...] = (
     _jest,
     _vitest,
     _ruby,
+    _tap,
 )
 
 
