@@ -87,16 +87,16 @@ def test_report_renders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 
 def _unittest_case(tmp_path: Path, labels: frozenset[int]) -> Case:
     lines = [
-        "$ python -m unittest -v",
-        "test_open (tests.test_pool.PoolTest) ... ok",
-        "test_close (tests.test_pool.PoolTest) ... ERROR",
-        "Reports no errors on empty input ... FAIL",  # a docstring, as unittest -v prints
+        "$ make test",
+        "ok 1 - opens the pool",
+        "not ok 2 - closes the pool",
+        "not ok 3 - reports no errors on empty input",
         "thread 'tests::parses' panicked at src/lib.rs:9:5:",
-        "Ran 3 tests in 0.01s",
+        "test_close (tests.test_pool.PoolTest) ... ERROR",  # not changed: see FAIL_VERDICT
     ]
     path = tmp_path / "1.log"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return Case("Python/acme@pool/failed/1", path, "acme/pool", "dev", (labels,), None, "Python")
+    return Case("Lua/acme@pool/failed/1", path, "acme/pool", "dev", (labels,), None, "Lua")
 
 
 def test_the_fail_rule_reports_the_lines_it_raises(tmp_path: Path) -> None:
@@ -108,6 +108,7 @@ def test_the_fail_rule_reports_the_lines_it_raises(tmp_path: Path) -> None:
         (4, False),
         (5, False),
     ]
+    assert row.changed[0][3] == 0.0  # no signal before
     assert row.changed[1][3] == 0.0  # NEGATIVE used to silence a failing test
     assert row.recall == 1.0
     assert heuristics.SIGNALS is signals  # restored
@@ -129,8 +130,8 @@ def test_the_fail_report_renders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert script.main(["--rule", "fail", "--data", str(tmp_path), "--out", str(out)]) == 0
     md = (out / "fail-verdicts.md").read_text(encoding="utf-8")
     assert md.startswith("### Failure-verdict lines on test (1 logs, no model)")
-    assert "| Python | 1 | 1 | 3 | 1 |" in md
-    assert "L3 (was 1.00, labelled)" in md
+    assert "| Lua | 1 | 1 | 3 | 1 |" in md
+    assert "L3 (was 0.00, labelled)" in md
     data = json.loads((out / "fail-verdicts.json").read_text(encoding="utf-8"))
     assert data["rule"] == "fail"
     assert "panicked at" in data["pattern"]

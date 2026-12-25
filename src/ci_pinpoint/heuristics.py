@@ -7,9 +7,8 @@ compiler errors, test failures, OOM kills, refused connections, "cannot" /
 * negative patterns that look like errors but aren't (``Failures: 0, Errors: 0``,
   ``-Werror``, ``error_type="none"``), and test runners' pass verdicts
   (``test_match[npm ERR! Error: EACCES] PASSED``, ``--- PASS:``, ``✓ throws on …``),
-* test runners' failure verdicts that carry no error word of their own
-  (``test_x (pkg.T) ... FAIL``, TAP's ``not ok 134 net-connect``), which count as
-  test failures whatever the test is called,
+* test runners' failure verdicts that carry no error word of their own (TAP's
+  ``not ok 134 net-connect``), which count as test failures whatever the test is called,
 * the section the line sits in (the step that emitted ``##[error]`` counts more,
   runner setup and cleanup count less),
 * stack-frame dampening, so frames are context rather than evidence,
@@ -81,6 +80,9 @@ SIGNALS: tuple[Signal, ...] = (
     # ``thread 'tests::parses' panicked at src/lib.rs:9:5:`` is how a failing cargo test
     # (or a crashing Rust program) states its cause; it named no signal before.
     _sig("rust_panic", r"^\s*thread '[^']*' panicked at\b", 3.0, 0),
+    # Lua's ``stack traceback:``, under the ``file.lua:85: message`` line that raised. Like
+    # Python's ``Traceback`` it seeds a window, and the message is in its context.
+    _sig("lua_traceback", r"^\s*stack traceback:\s*$", 3.0, 0),
     _sig("oom", r"\bOOMKilled\b|out of memory|OutOfMemoryError|\bKilled\b|exit code 137", 3.0),
     _sig("timeout", r"timed?[ -]?out\b|deadline exceeded|maximum execution time", 2.0),
     _sig(
@@ -141,16 +143,20 @@ PASS_VERDICT = re.compile(
     r"|^\s*\[\s+(?:OK|PASSED)\s+\]"
     r"|^\s*ok \d+\b"
 )
-# A test runner's report that one test failed. These lines often carry no error word
-# (``test_close (tests.test_pool.PoolTest) ... ERROR``, TAP's ``not ok 134 net-connect``),
-# so without this they score 1.0 or nothing and open no window. A failure verdict is the
+# A test runner's report that one test failed, where nothing else in the output says so
+# on a line that scores: TAP's ``not ok 134 net-connect`` (tape, node-tap, prove, luvit) has
+# no error word, nor does unittest's ``... unexpected success``. A failure verdict is the
 # runner's judgement, so it also wins over NEGATIVE and PASS_VERDICT: a test called
-# ``test_no_errors`` that fails is still a failure. Case-sensitive, like PASS_VERDICT.
+# "reports no errors" that fails is still a failure. Case-sensitive, like PASS_VERDICT.
+# unittest's ``... FAIL`` / ``... ERROR`` are left out on purpose: the runner repeats each
+# as a ``FAIL: test (cls)`` header over its traceback, which already scores, and seeding
+# the verdict list too cost recall on LogChunks (five openface logs, 1.00 to 0.93).
 FAIL_VERDICT = re.compile(
-    # unittest and cargo test: ``test_x (pkg.T) ... FAIL`` / ``... ERROR`` / ``... FAILED``.
-    r"\s\.\.\.\s+(?:FAIL|FAILED|ERROR|unexpected success)\s*$"
-    # TAP (node-tap, tape, prove, luvit): ``not ok 12 - name``, but not a TODO or SKIP
-    # directive, which TAP counts as not failing. Directives are case-insensitive.
+    # cargo test and unittest: ``test parser::keeps_order ... FAILED``, ``... unexpected
+    # success``.
+    r"\s\.\.\.\s+(?:FAILED|unexpected success)\s*$"
+    # TAP: ``not ok 12 - name``, but not a TODO or SKIP directive, which TAP counts as not
+    # failing. Directives are case-insensitive.
     r"|^\s*not ok\b(?![^#]*#\s*(?i:todo|skip)\b)"
     # Test::More's diagnostic under a failing test: ``#   Failed test 'parses dates'``.
     r"|^\s*#\s+Failed test\b"

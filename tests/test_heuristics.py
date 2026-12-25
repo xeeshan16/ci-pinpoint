@@ -408,11 +408,8 @@ def test_passing_tests_named_after_errors_do_not_seed_the_excerpt() -> None:
 
 
 # A failing test's verdict line often carries no error word of its own. Without
-# FAIL_VERDICT these scored 1.0 (``FAIL``/``ERROR`` as plain words) or nothing at all.
+# FAIL_VERDICT these scored nothing (TAP) or 1.0 (``unexpected success``).
 FAIL_VERDICT_LINES = [
-    "test_close (tests.test_pool.PoolTest) ... ERROR",
-    "test_round_trip (tests.test_codec.CodecTest) ... FAIL",
-    "Round-trips a datetime with a timezone ... FAIL",  # unittest with a docstring
     "test_flaky (tests.test_net.NetTest) ... unexpected success",
     "test parser::tests::keeps_order ... FAILED",
     "not ok 134 net-connect-handle-econnrefused",
@@ -420,7 +417,7 @@ FAIL_VERDICT_LINES = [
     "not ok 7",
     "#   Failed test 'parses ISO dates'",
     # The runner's verdict wins over words that usually mean success.
-    "Reports no errors on empty input ... FAIL",  # a unittest docstring
+    "not ok 5 - reports no errors on empty input",
 ]
 
 
@@ -439,6 +436,9 @@ def test_a_fail_verdict_seeds_a_window(line: str) -> None:
         "not ok 5 - offline # skip",
         "test_x (pkg.T) ... ok",
         "ok 133 net-connect-handle-econnrefused",
+        # unittest repeats these as FAIL:/ERROR: headers over the traceback, which score.
+        "test_close (tests.test_pool.PoolTest) ... ERROR",
+        "test_round_trip (tests.test_codec.CodecTest) ... FAIL",
         "## Failed tests are retried once",  # a Markdown heading, not Test::More
         "notok 3",
     ],
@@ -451,6 +451,23 @@ def test_a_rust_panic_states_the_cause() -> None:
     score, names = score_text("thread 'tests::parses' panicked at src/lib.rs:9:5:")
     assert "rust_panic" in names
     assert score >= SEED_THRESHOLD
+
+
+def test_a_lua_traceback_seeds_a_window_around_the_error() -> None:
+    # The shape of LogChunks Lua/luvit 164750101, whose labelled lines are these.
+    lines = [f"ok {i} dns - resolve case {i}" for i in range(1, 22)]
+    lines += [
+        "# Starting Test: dns - resolveTxtTCP",
+        "/Users/travis/build/luvit/luvit/tests/libs/tap.lua:85: Missing 1 expected call",
+        "stack traceback:",
+        "\t[C]: in function 'error'",
+    ]
+    lines += [f"ok {i} fs - case {i}" for i in range(22, 300)]
+    log = normalize("\n".join(lines) + "\n")
+    assert "lua_traceback" in score_lines(log)[23].signals
+    excerpt = build_excerpt(log, 300, fill=False)
+    shown = [line.text for block in excerpt.blocks for line in block.lines]
+    assert lines[22] in shown
 
 
 def test_a_tap_failure_far_above_the_tail_is_shown() -> None:

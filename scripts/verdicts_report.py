@@ -6,10 +6,11 @@ in a test's name:
 * ``pass``: a line that ends in a pass verdict (``test_match[npm ERR! Error: EACCES,
   unlink] PASSED``, ``--- PASS: TestTimeout``, ``✓ throws on invalid input``) scores 0,
   see ``PASS_VERDICT``. A labelled line it changes is a failure line it hides.
-* ``fail``: a failure verdict with no error word of its own (``test_x (pkg.T) ... ERROR``,
-  TAP's ``not ok 134 net-connect``, Test::More's ``#   Failed test``) scores as a test
-  failure, see ``FAIL_VERDICT``, and so does a Rust ``thread '…' panicked at`` line (the
-  ``rust_panic`` signal). A labelled line it changes is a failure line it now finds.
+* ``fail``: a failure verdict with no error word of its own (TAP's ``not ok 134
+  net-connect``, Test::More's ``#   Failed test``, ``... unexpected success``) scores as a
+  test failure, see ``FAIL_VERDICT``; so do Rust's ``thread '…' panicked at`` and Lua's
+  ``stack traceback:`` (the ``rust_panic`` and ``lua_traceback`` signals). A labelled line
+  it changes is a failure line it now finds.
 
 This script runs one rule over labelled logs (LogChunks, CC BY 4.0, or a manifest of your
 own), with no model, and reports:
@@ -44,7 +45,11 @@ from ci_pinpoint.normalize import normalize
 
 EXAMPLES = 25
 NEVER = re.compile(r"(?!)")
-RUST_PANIC = next(s.pattern for s in heuristics.SIGNALS if s.name == "rust_panic")
+# Signals that are part of the ``fail`` rule: crash lines that named no signal before.
+FAIL_SIGNALS = ("rust_panic", "lua_traceback")
+CRASHES = re.compile(
+    "|".join(s.pattern.pattern for s in heuristics.SIGNALS if s.name in FAIL_SIGNALS)
+)
 
 
 @contextmanager
@@ -60,10 +65,11 @@ def without_rule() -> Iterator[None]:
 
 @contextmanager
 def without_fail_rule() -> Iterator[None]:
-    """Score as if failure verdicts and Rust panics had no signal, then restore them."""
+    """Score as if failure verdicts and Rust and Lua crash lines had no signal, then
+    restore them."""
     saved, signals = heuristics.FAIL_VERDICT, heuristics.SIGNALS
     heuristics.FAIL_VERDICT = NEVER
-    heuristics.SIGNALS = tuple(s for s in signals if s.name != "rust_panic")
+    heuristics.SIGNALS = tuple(s for s in signals if s.name not in FAIL_SIGNALS)
     try:
         yield
     finally:
@@ -91,10 +97,10 @@ RULES: dict[str, Rule] = {
         "fail",
         without_fail_rule,
         lambda text: (
-            heuristics.FAIL_VERDICT.search(text) is not None or RUST_PANIC.search(text) is not None
+            heuristics.FAIL_VERDICT.search(text) is not None or CRASHES.search(text) is not None
         ),
         "raised",
-        heuristics.FAIL_VERDICT.pattern + "|" + RUST_PANIC.pattern,
+        heuristics.FAIL_VERDICT.pattern + "|" + CRASHES.pattern,
     ),
 }
 
@@ -167,8 +173,9 @@ def render(rows: list[CaseVerdicts], dataset: Dataset, budget: int, rule: str = 
     else:
         title = f"### Failure-verdict lines on {dataset.name} ({len(rows)} logs, no model)"
         what = (
-            "Raised lines are a test runner's failure verdict (or a Rust panic) that score "
-            "higher with the rule. A labelled one is a failure line the rule now finds."
+            "Raised lines are a test runner's failure verdict, a Rust panic or a Lua "
+            "traceback that score higher with the rule. A labelled one is a failure line "
+            "the rule now finds."
         )
     out = [
         title,
