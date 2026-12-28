@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import math
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol
@@ -550,6 +551,33 @@ def _fill(chosen: list[Block], ctx: LogContext, budget: int, used: int) -> int:
     return used
 
 
+def _untangle(blocks: Sequence[Block]) -> list[Block]:
+    """Split every block whose range holds lines of another block, so that the blocks,
+    sorted by start, show their lines in log order.
+
+    A block chosen after another keeps only the lines not shown yet, so it can have a
+    hole that the earlier block fills (a failed step's tail inside a stack trace).
+    Rendered one block after the other, the reader would see the end of the trace
+    before its middle.
+    """
+    owner = {line.no: index for index, block in enumerate(blocks) for line in block.lines}
+    shown = sorted(owner)
+    out: list[Block] = []
+    for index, block in enumerate(blocks):
+        piece: list[LogLine] = []
+        for line in block.lines:
+            if piece:
+                lo = bisect_right(shown, piece[-1].no)
+                hi = bisect_left(shown, line.no)
+                if any(owner[no] != index for no in shown[lo:hi]):
+                    out.append(_restrict(block, piece))
+                    piece = []
+            piece.append(line)
+        if piece:
+            out.append(_restrict(block, piece) if len(piece) < len(block.lines) else block)
+    return out
+
+
 def select_blocks(
     blocks: Sequence[Block], ctx: LogContext, budget: int, *, fill: bool = True
 ) -> Excerpt:
@@ -599,6 +627,7 @@ def select_blocks(
         )
     if fill:
         used = _fill(chosen, ctx, budget, used)
+    chosen = _untangle(chosen)
     chosen.sort(key=lambda b: b.start)
     return Excerpt(blocks=tuple(chosen), tokens=used, budget=budget, candidates=len(blocks))
 

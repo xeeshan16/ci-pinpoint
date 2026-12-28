@@ -5,6 +5,7 @@ import pytest
 from ci_pinpoint.heuristics import (
     SEED_THRESHOLD,
     STACK_FRAME,
+    block_tokens,
     build_excerpt,
     score_lines,
     score_text,
@@ -223,6 +224,19 @@ def test_real_logs_root_cause_is_in_the_excerpt(real_case: RealCase, budget: int
     raw = estimate_lines_tokens(line.text for line in log.lines)
     # Without filling leftover budget, the scored blocks alone are a small share.
     assert build_excerpt(log, budget=budget, fill=False).tokens < raw * 0.35
+
+
+@pytest.mark.parametrize("budget", [500, 1000, 2000, 4000])
+def test_real_excerpts_show_their_lines_in_log_order(real_case: RealCase, budget: int) -> None:
+    """A block chosen after a failed step's tail keeps only the lines not shown yet; if
+    that leaves a hole the tail fills, it is split, so no block reaches past another."""
+    excerpt = build_excerpt(normalize(real_case.text()), budget=budget)
+    shown = [line.no for block in excerpt.blocks for line in block.lines]
+    assert shown == sorted(shown)
+    assert len(shown) == len(set(shown))
+    for earlier, later in zip(excerpt.blocks, excerpt.blocks[1:], strict=False):
+        assert earlier.end < later.start
+    assert sum(block_tokens(block) for block in excerpt.blocks) == excerpt.tokens
 
 
 def test_travis_failed_command_tail_and_boilerplate() -> None:
