@@ -104,6 +104,13 @@ def _parser() -> argparse.ArgumentParser:
         help="show the model the failing tests grouped by cause (when the log reports two "
         "or more) and report which groups the diagnosis explains (on by default)",
     )
+    ex.add_argument(
+        "--step-labels",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="label each excerpt block in the prompt with its CI step and whether that step "
+        "reported an error (off by default)",
+    )
     ex.add_argument("--show-excerpt", action="store_true", help="print the selected lines too")
     ex.add_argument(
         "--summary-file",
@@ -239,6 +246,7 @@ def run(
                 "embed_model": args.embed_model,
                 "redact": False if args.no_redact else None,
                 "test_groups": args.test_groups,
+                "step_labels": args.step_labels,
                 "rerank": args.rerank,
                 "concurrency": args.concurrency,
             },

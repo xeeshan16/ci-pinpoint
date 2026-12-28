@@ -392,6 +392,7 @@ directory (or the file named by `CI_PINPOINT_CONFIG`). See [.env.example](.env.e
 | `CI_PINPOINT_EMBEDDER`, `CI_PINPOINT_EMBED_MODEL` | `none` | block re-ranking: `ollama` (`nomic-embed-text`), `openai` (`text-embedding-3-small`), `openai-compatible` (+ `CI_PINPOINT_EMBED_BASE_URL`), `auto` |
 | `CI_PINPOINT_RERANK` | `false` | re-rank candidate blocks with the chat model before selection (`--rerank`) |
 | `CI_PINPOINT_TEST_GROUPS` | `true` | show the model the failing tests grouped by cause and report which groups the diagnosis explains (`--no-test-groups` turns it off) |
+| `CI_PINPOINT_STEP_LABELS` | `false` | label each excerpt block in the prompt with its CI step and whether that step reported an error (`--step-labels`; [ADR 0016](docs/adr/0016-label-each-block-with-its-step.md)) |
 | `CI_PINPOINT_REDACT` | `true` | redact secrets from the log before anything else (`--no-redact` turns it off) |
 | `CI_PINPOINT_CONCURRENCY` | `4` | failed jobs of one run diagnosed at once (`--concurrency`); local models serialise |
 | `CI_PINPOINT_CACHE_DIR` | `~/.cache/ci-pinpoint` | verified briefs and embeddings; `--no-cache` or `CI_PINPOINT_NO_CACHE=1` to bypass, `ci-pinpoint cache clear` to delete |

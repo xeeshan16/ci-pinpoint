@@ -35,7 +35,7 @@ from ci_pinpoint.providers.base import ChatModel, ProviderError
 from ci_pinpoint.redact import redact_log, redact_name
 from ci_pinpoint.rerank import PROMPT_VERSION as RERANK_PROMPT_VERSION
 from ci_pinpoint.rerank import NamedRanker, ranker_usage
-from ci_pinpoint.steps import failed_steps
+from ci_pinpoint.steps import STEP_LABELS_VERSION, failed_steps, step_labels
 from ci_pinpoint.telemetry import get_telemetry
 from ci_pinpoint.tokens import estimate_lines_tokens
 
@@ -90,6 +90,8 @@ def _cache_key(
         # key cannot know that before the log is read. With the setting off the
         # key is the one entries were stored under before groups existed.
         parts["groups_prompt"] = GROUPS_PROMPT_VERSION
+    if settings.step_labels:  # left out when off, so entries stored before stay valid
+        parts["step_labels"] = STEP_LABELS_VERSION
     return brief_key(
         raw.text,
         {
@@ -229,6 +231,7 @@ def explain(
                     if settings.test_groups
                     else None
                 ),
+                step_labels=step_labels(normalized) if settings.step_labels else None,
             )
         except (ProviderError, DiagnosisFailedError) as exc:
             brief = brief.model_copy(update={"error": str(exc)})

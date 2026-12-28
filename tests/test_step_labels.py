@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import io
 import re
+from pathlib import Path
 
 import pytest
 
+from ci_pinpoint.cli import run as cli_run
+from ci_pinpoint.config import load_settings
 from ci_pinpoint.diagnose import diagnose
 from ci_pinpoint.diagnose.prompt import build_messages, render_excerpt
 from ci_pinpoint.evaluation.dataset import load_manifest
 from ci_pinpoint.evaluation.diagnosis import DiagnoseOptions, ask_key, build_asks, run_diagnoses
 from ci_pinpoint.heuristics import build_excerpt
+from ci_pinpoint.models import RawLog
 from ci_pinpoint.normalize import normalize
+from ci_pinpoint.pipeline import explain
 from ci_pinpoint.providers.fake import FakeChat
 from ci_pinpoint.redact import redact_log
 from ci_pinpoint.steps import WITHHELD, failed_sections, step_labels
@@ -176,3 +182,47 @@ def test_the_steps_arm_shares_a_call_where_there_is_nothing_to_label() -> None:
     )
     assert len(run.labelled) == labelled
     assert run.calls == len(cases) + labelled
+
+
+class Recording(FakeChat):
+    """The fake model, keeping the prompts it was sent."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.prompts: list[str] = []
+
+    def complete(self, messages, **kwargs):  # type: ignore[no-untyped-def]
+        self.prompts.append(messages[-1].content)
+        return super().complete(messages, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("env", "labelled"),
+    [({}, False), ({"CI_PINPOINT_STEP_LABELS": "true"}, True)],
+)
+def test_explain_labels_steps_only_when_asked(env: dict[str, str], labelled: bool) -> None:
+    chat = Recording()
+    brief = explain(RawLog(TRAVIS, "x.log"), load_settings(env=env), chat)
+    assert brief.diagnosis is not None
+    assert brief.diagnosis.verified
+    assert ("## step install.bundler" in chat.prompts[0]) is labelled
+
+
+@pytest.mark.parametrize(("flag", "labelled"), [([], False), (["--step-labels"], True)])
+def test_the_cli_flag_turns_labels_on(
+    flag: list[str], labelled: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "job.log"
+    path.write_text(TRAVIS)
+    chat = Recording()
+    monkeypatch.setattr("ci_pinpoint.runtime.build_chat", lambda settings, env: chat)
+    code = cli_run(
+        ["explain", str(path), "--provider", "fake", "--no-cache", *flag],
+        env={},
+        stdin=io.BytesIO(b""),
+        stdout=io.StringIO(),
+        stderr=io.StringIO(),
+    )
+    assert code == 0
+    assert chat.prompts
+    assert ("## step install.bundler" in chat.prompts[0]) is labelled
