@@ -453,7 +453,8 @@ flowchart LR
    output, walking back from where it failed. Optionally (`--embedder ollama|openai|auto`), blocks are re-ranked by
    embedding similarity to common failure modes and to the failed step's symptom, and with
    `--rerank` a chat model ranks up to eight candidate blocks against the symptom in one
-   short call. Both are off by default; see [Evaluation](#evaluation) for why.
+   short call. Both are off by default; see [Evaluation](#evaluation) for why. A block with
+   a hole that another block fills is split, so the excerpt is always in log order.
 5. **Diagnose.** The model sees only the excerpt, fenced as untrusted data, with short
    definitions of each failure category and how to break ties (name the cause, not the test
    that reported it), and must answer in a fixed schema. Malformed answers get one repair
@@ -615,7 +616,12 @@ not tell the model which steps failed, as `explain` does.
 
 Most of what is lost is lost after selection: the model cited no labelled line in 139 of the
 360 logs where the excerpt showed it one, most often because it cited another error.
-`scripts/misses_report.py` sorts and prints those cases. Whether a larger model does better
+`scripts/misses_report.py` sorts and prints those cases. Telling the model, before each block,
+which step it comes from and whether that step reported an error (`--step-labels`) did not
+help: on all 189 dev logs it gained 8 and lost 7 (+0.5 points, interval -2.2 to +3.1), and
+the model still cited `rvm`'s 404s from a step that reported no error, so the labels are off
+by default
+([ADR 0016](docs/adr/0016-label-each-block-with-its-step.md)). Whether a larger model does better
 is not measured; the command below runs the same comparison with yours. The method is in
 [ADR 0013](docs/adr/0013-judge-the-excerpt-by-the-models-answer.md), earlier and smaller
 samples in [docs/PROGRESS.md](docs/PROGRESS.md).

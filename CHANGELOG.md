@@ -19,6 +19,15 @@ All notable changes to this project are documented here. The format follows
   they are text the build printed.
 
 ### Added
+- `--step-labels` / `CI_PINPOINT_STEP_LABELS=true`: each excerpt block in the prompt is
+  preceded by a label naming its CI step and whether that step reported an error (on
+  Travis, the fold whose command the exit line quotes). Labels cannot be printed by the
+  build, and step names are redacted and withheld as in the header. Off by default: on all
+  189 LogChunks dev logs with `qwen2.5:3b` they gained 8 logs and lost 7 against the
+  shipped prompt (+0.5 points, interval -2.2 to +3.1), short of the +8 fixed beforehand
+  ([ADR 0016](docs/adr/0016-label-each-block-with-its-step.md)).
+- `eval --diagnose-arms pinpoint+groups+steps` measures the labels with any model; the
+  report gives the difference apart for logs with and without labels.
 - Failing TAP tests are grouped by cause (tape, node-tap, prove and other TAP producers):
   the cause comes from the YAML block (`expected:`/`actual:`, `wanted:`/`found:`,
   `message:`) or from Test::More's `got:`/`expected:` diagnostics. TODO and SKIP results are
@@ -29,6 +38,13 @@ All notable changes to this project are documented here. The format follows
   and for every log that loses recall, the labelled lines it no longer shows.
 
 ### Fixed
+- The excerpt shows its lines in log order. A block chosen after a failed step's tail keeps
+  only the lines not shown yet, and when the tail sat inside it (the middle of a stack trace)
+  the block had a hole; blocks were shown one after the other, so the prompt and the text
+  output put the end of the trace before its middle, though the prompt says `...` separates
+  lines that are far apart. Such blocks are now split. The lines and token counts are
+  unchanged (LogChunks line recall is the same); 3 of the 6 GitHub Actions fixtures were
+  affected at 2,000 tokens.
 - Failure verdicts and crash lines with no error word now seed the excerpt: TAP's `not ok`
   (it scored 0), Test::More's `#   Failed test`, unittest's `... unexpected success`, Rust's
   `thread '…' panicked at` and Lua's `stack traceback:`. A failure verdict also wins over

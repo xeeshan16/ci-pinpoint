@@ -23,9 +23,12 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   line in 360 and cited none in 139 of them. The most common miss on dev is an error from a
   step that did not fail the build (a missing Ruby binary that was then built, a
   `permission denied` during clean-up). Naming the strongest lines was tried and dropped
-  ([ADR 0014](adr/0014-read-the-misses-before-changing-the-prompt.md)). Next to try, one at a
-  time, judged with `scripts/misses_report.py` on dev: labelling each block with its step and
-  whether that step failed, or a second call that picks citations.
+  ([ADR 0014](adr/0014-read-the-misses-before-changing-the-prompt.md)), and so was labelling
+  each block with its step and whether that step failed: 8 dev logs gained, 7 lost
+  ([ADR 0016](adr/0016-label-each-block-with-its-step.md)). Next to try, judged with
+  `scripts/misses_report.py`: a second call that picks citations from the first answer's
+  candidates, on dev with the rule fixed first. Every held-out log has been diagnosed once
+  (ADR 0015), so a confirmation needs the GitHub Actions set below.
 - **The model-level comparison with a larger model.** `eval --diagnose-arms` can run a hosted
   model with `--max-cost` and `--resume`; only a 3B local model has been measured. It needs a
   key, or a bigger local model on a machine with a GPU. Also run calls concurrently: today
@@ -48,6 +51,13 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   clients that only speak it can connect (today the server relies on their fallback).
 
 ## Done since v0.1.0
+
+- **The excerpt is in log order** (unreleased): a block with a hole that a failed step's tail
+  fills is split, so no block reaches past another (3 of 6 GitHub Actions fixtures were
+  affected). Same lines and tokens.
+- **Step labels, measured and left off** (unreleased): `--step-labels` and the
+  `pinpoint+groups+steps` arm. +0.5 points on 189 dev logs (interval -2.2 to +3.1)
+  ([ADR 0016](adr/0016-label-each-block-with-its-step.md)).
 
 - **Failure verdicts are evidence** (unreleased): TAP's `not ok`, Test::More's `Failed test`,
   `... unexpected success`, Rust panics and Lua tracebacks seed the excerpt. 354 lines raised

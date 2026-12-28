@@ -1241,3 +1241,40 @@ e83e1d1):
 
 Verified locally: ruff, ruff format, mypy strict, 766 tests (26 new). LogChunks ran only in CI:
 Zenodo is not reachable from this sandbox.
+
+## Maintenance — 2026-12-28: step labels in the excerpt, and the excerpt in log order
+
+Why: CI was green on main in all three finished repositories, and ci-pinpoint had waited
+longest (last work 12-25). The first roadmap item that can be measured from here is "cite the
+failure that is shown". Of the two ideas it lists, labelling each block with its step was next.
+
+Built:
+
+- 7c1cadd: while checking the labels on the real fixtures, the excerpt turned out not to be
+  in log order in 3 of 6 GitHub Actions logs. A scored block chosen after a failed step's tail
+  kept only its unshown lines, leaving a hole the tail filled, and blocks were rendered one
+  after the other. `heuristics._untangle` splits such blocks after selection. The new test
+  fails on the old code in 10 of 24 fixture/budget cases. Same lines and tokens. LogChunks dev line
+  recall is 72.7% as before ([CI 52300868936](https://github.com/xeeshan16/ci-pinpoint/actions/runs/52300868936)).
+- bfd0cfc: `steps.step_labels` and `render_excerpt(..., labels)`. A label before each step's
+  lines names the step (its first `$ command` too) and whether it reported an error. On
+  Travis, the fold whose command the exit line quotes is the failed step. The
+  `pinpoint+groups+steps` eval arm and the decision rule (net +8 dev logs, no more unusable
+  diagnoses) were in the commit, before the run.
+- bfafb1a: `--step-labels`, `CI_PINPOINT_STEP_LABELS`, `step_labels` in the config file. Off
+  by default; the cache key changes only when it is on.
+
+**Measured** (dev split, 189 logs, `qwen2.5:3b` on Ollama, CPU runners, 2,000 tokens,
+[model-eval run 52302260352](https://github.com/xeeshan16/ci-pinpoint/actions/runs/52302260352),
+16 shards, 57 minutes):
+
+- Shipped prompt: a labelled line cited in 120 of 189 (63.5%). With labels: 121 (64.0%).
+  Labels were shown in 161 logs: 8 gained, 7 lost, +0.5 points (95% interval -2.2 to +3.1,
+  20 repositories). Unusable diagnoses 0 and 0. Input tokens 2,835 → 2,979 per log.
+- Misses report: 42 → 41 misses, "another error" 19 → 17. The discourse `rvm` 404 and the
+  shellcheck clean-up `Permission denied` cases are still missed with labels.
+- **Decision:** below the rule, so labels stay off by default
+  ([ADR 0016](adr/0016-label-each-block-with-its-step.md)).
+
+Verified locally: ruff, ruff format, mypy strict, 811 tests (45 new). The model comparison
+ran only in CI: Zenodo is not reachable from this sandbox.
