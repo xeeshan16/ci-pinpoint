@@ -27,6 +27,7 @@ ARM_LABELS = {
     "grep": LABELS["grep"],
     "pinpoint": "ci-pinpoint excerpt",
     "pinpoint+groups": "ci-pinpoint excerpt + failing-test groups",
+    "pinpoint+groups+steps": "ci-pinpoint excerpt + failing-test groups + step labels",
 }
 
 
@@ -156,7 +157,12 @@ def _diagnosis_markdown(report: dict[str, Any]) -> list[str]:
         "",
         f"Model diagnosis of {diag['complete']} logs ({st['provider']} / {st['model']}, budget "
         f"{st['main_budget']}{shard}). Every row is the same model, prompt and checks; only the "
-        f"lines shown differ. A failed step is named in {diag['steps_named']} logs, in every row:",
+        f"lines shown differ. A failed step is named in {diag['steps_named']} logs, in every row"
+        + (
+            f"; step labels are shown in {diag['step_labelled']} logs:"
+            if diag.get("step_labelled")
+            else ":"
+        ),
         "",
         "| the model is shown | cites a labelled line | a labelled line was shown "
         "| verified diagnosis | citation precision | no usable diagnosis "

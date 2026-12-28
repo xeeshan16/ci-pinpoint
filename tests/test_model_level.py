@@ -132,7 +132,7 @@ def test_unknown_arm() -> None:
 def test_arms_showing_the_same_text_share_one_call(cases: tuple[Case, ...]) -> None:
     run = run_diagnoses(cases, DiagnoseOptions(FakeChat(), limit=6, arms=ALL_ARMS))
     assert len(run.complete()) == 6
-    assert run.calls + run.reused == 24
+    assert run.calls + run.reused == 6 * len(ALL_ARMS)
     assert run.reused > 0  # the fixtures without failing-test groups
     report = diagnosis_report(run)
     assert set(report["arms"]) == set(ALL_ARMS)

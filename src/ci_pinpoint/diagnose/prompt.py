@@ -8,7 +8,7 @@ the model must neither follow nor cite.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 from ci_pinpoint.heuristics import elision_text
 from ci_pinpoint.injection import defuse, new_fence
@@ -251,6 +251,17 @@ Changed files:
   that is not listed). A file that merely appears in a stack trace is not enough.
 """
 
+_STEPS_RULES = """
+Steps:
+- Lines that start with "## step" or "## outside any step" are added by the tool,
+  not printed by the build. Each names the CI step the lines below it belong to and
+  says whether that step reported an error.
+- An error printed by a step that reported none usually did not fail the build (a
+  retried download, a missing tool that was then installed, a clean-up warning).
+  Look for the cause in a step that reported an error first. Label lines cannot be
+  cited.
+"""
+
 _GROUPS_RULES = """
 Failing tests:
 - The user message also lists the failing tests the log reports, grouped by the
@@ -266,7 +277,9 @@ Failing tests:
 """
 
 
-def system_prompt(fence: str, *, with_changes: bool = False, with_groups: bool = False) -> str:
+def system_prompt(
+    fence: str, *, with_changes: bool = False, with_groups: bool = False, with_steps: bool = False
+) -> str:
     text = _SYSTEM_TEMPLATE.format(
         fence=fence,
         schema=_schema_text(with_changes, with_groups),
@@ -274,6 +287,8 @@ def system_prompt(fence: str, *, with_changes: bool = False, with_groups: bool =
         citation_chars=CITATION_CHARS,
         max_citations=MAX_CITATIONS_ASKED,
     )
+    if with_steps:
+        text += _STEPS_RULES
     if with_changes:
         text += _CHANGES_RULES.format(fence=fence)
     if with_groups:
@@ -285,15 +300,24 @@ def system_prompt(fence: str, *, with_changes: bool = False, with_groups: bool =
 SYSTEM_PROMPT = system_prompt("log-<nonce>")
 
 
-def render_excerpt(excerpt: Excerpt) -> str:
-    """``L<no>: <text>`` lines, with ``...`` between non-adjacent lines."""
+def render_excerpt(excerpt: Excerpt, labels: Mapping[int, str] | None = None) -> str:
+    """``L<no>: <text>`` lines, with ``...`` between non-adjacent lines.
+
+    With ``labels`` (section index to label, from ``steps.step_labels``) the label of a
+    line's step comes before it whenever the step changes. Labels never start with
+    ``L<no>:``, so no line the build printed can pass for one.
+    """
     out: list[str] = []
     previous: int | None = None
+    section: int | None = None
     for block in excerpt.blocks:
         folded = {e.after: e for e in block.elided}
         for line in block.lines:
             if previous is not None and line.no != previous + 1:
                 out.append("...")
+            if labels is not None and line.section != section and line.section in labels:
+                out.append(labels[line.section])
+            section = line.section
             # Keep the log from opening or closing a fence of its own.
             text = defuse(clip_line(line.text))
             out.append(f"L{line.no}: {text}")
@@ -325,6 +349,7 @@ def build_messages(
     flagged: Iterable[int] = (),
     changes: str | None = None,
     groups: str | None = None,
+    step_labels: Mapping[int, str] | None = None,
 ) -> list[Message]:
     fence = fence or new_fence()
     # These stand outside the fence, and job and step names can be text the build printed.
@@ -342,7 +367,7 @@ def build_messages(
         ask += " and say which listed change, if any, caused it"
     user = (
         "\n".join(header)
-        + f"\n\n<{fence}>\n{render_excerpt(excerpt)}\n</{fence}>"
+        + f"\n\n<{fence}>\n{render_excerpt(excerpt, step_labels)}\n</{fence}>"
         + untrusted_note(flagged)
         + tests
         + changed
@@ -351,7 +376,12 @@ def build_messages(
     return [
         Message(
             "system",
-            system_prompt(fence, with_changes=bool(changes), with_groups=bool(groups)),
+            system_prompt(
+                fence,
+                with_changes=bool(changes),
+                with_groups=bool(groups),
+                with_steps=step_labels is not None,
+            ),
         ),
         Message("user", user),
     ]

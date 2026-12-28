@@ -10,6 +10,10 @@ the lines it is shown differ (an *arm*):
 * ``pinpoint+groups``: the same plus the failing-test groups, the prompt
   ``explain`` sends by default. It differs from ``pinpoint`` only on logs that
   report two or more failing tests.
+* ``pinpoint+groups+steps``: the same plus a label before each block naming its
+  step and whether that step reported an error (``explain --step-labels``). It
+  differs from ``pinpoint+groups`` only on logs with two or more titled steps, one
+  of which reported an error.
 
 Every arm names the steps that reported an error, as ``explain`` does, and goes
 through the same redaction, fencing, schema, repair and citation checks, so a
@@ -58,12 +62,12 @@ from ci_pinpoint.pricing import Price
 from ci_pinpoint.providers.base import ChatModel, ProviderError
 from ci_pinpoint.providers.counting import CountingChat
 from ci_pinpoint.redact import redact_log
-from ci_pinpoint.steps import failed_steps, prompt_names
+from ci_pinpoint.steps import STEP_LABELS_VERSION, failed_steps, prompt_names, step_labels
 
 log = logging.getLogger(__name__)
 
 BASELINE_ARMS = ("tail", "grep")
-ARM_NAMES = (*BASELINE_ARMS, "pinpoint", "pinpoint+groups")
+ARM_NAMES = (*BASELINE_ARMS, "pinpoint", "pinpoint+groups", "pinpoint+groups+steps")
 DEFAULT_ARMS = ("pinpoint",)
 JOURNAL_NAME = "diagnoses.jsonl"
 # With 2,000 resamples the lower bound moved by over a point between seeds, more than the
@@ -113,6 +117,7 @@ class DiagnosisRun:
     repos: dict[str, str] = field(default_factory=dict)
     grouped: set[str] = field(default_factory=set)  # cases that showed failing-test groups
     named: set[str] = field(default_factory=set)  # cases whose prompt named a failed step
+    labelled: set[str] = field(default_factory=set)  # cases whose excerpt had step labels
     provider_errors: list[str] = field(default_factory=list)
     calls: int = 0
     reused: int = 0  # answers from the journal, or shared by arms showing the same text
@@ -154,6 +159,7 @@ class Ask:
     excerpt: Excerpt
     groups: GroupsPrompt | None = None
     steps: tuple[str, ...] = ()  # the failed steps named in the prompt, the same for every arm
+    labels: Mapping[int, str] | None = None  # step labels per section, for the +steps arm
 
     def shown(self) -> set[int]:
         return self.excerpt.line_numbers() | set(self.groups.lines if self.groups else ())
@@ -166,17 +172,20 @@ def build_asks(
     asks: dict[str, Ask] = {}
     steps = tuple(failed_steps(log_))
     own: Excerpt | None = None
+    groups_of: GroupsPrompt | None = None
     for arm in arms:
         if arm == "tail":
             asks[arm] = Ask(excerpt_of(log_, TailStrategy(), budget), steps=steps)
         elif arm == "grep":
             asks[arm] = Ask(excerpt_of(log_, GrepStrategy(), budget), steps=steps)
-        elif arm in ("pinpoint", "pinpoint+groups"):
+        elif arm in ("pinpoint", "pinpoint+groups", "pinpoint+groups+steps"):
             own = own or build_excerpt(log_, budget, ranker)
             groups = None
-            if arm == "pinpoint+groups":
-                groups = groups_prompt(failure_report(log_), log_.by_number())
-            asks[arm] = Ask(own, groups, steps)
+            if arm != "pinpoint":
+                groups_of = groups_of or groups_prompt(failure_report(log_), log_.by_number())
+                groups = groups_of
+            labels = step_labels(log_) if arm == "pinpoint+groups+steps" else None
+            asks[arm] = Ask(own, groups, steps, labels)
         else:
             raise ValueError(f"unknown arm {arm!r}; use {', '.join(ARM_NAMES)}")
     return asks
@@ -192,9 +201,11 @@ def ask_key(case: Case, ask: Ask, options: DiagnoseOptions) -> str:
         "groups_prompt": GROUPS_PROMPT_VERSION if ask.groups else None,
         "max_output_tokens": options.max_output_tokens,
         "repair_attempts": options.repair_attempts,
-        "excerpt": render_excerpt(ask.excerpt),
+        "excerpt": render_excerpt(ask.excerpt, ask.labels),
         "groups": ask.groups.text if ask.groups else None,
     }
+    if ask.labels is not None:  # left out without labels, so earlier answers keep their key
+        parts["step_labels"] = STEP_LABELS_VERSION
     if ask.steps:  # left out when empty, so answers to prompts without steps keep their key
         parts["failed_steps"] = prompt_names(ask.steps)
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:24]
@@ -255,6 +266,7 @@ def _score(
             max_output_tokens=options.max_output_tokens,
             repair_attempts=options.repair_attempts,
             groups=ask.groups,
+            step_labels=ask.labels,
         )
     except DiagnosisFailedError as exc:
         used = chat.usage - before
@@ -329,6 +341,8 @@ def run_diagnoses(
             out.grouped.add(case.id)
         if any(ask.steps for ask in asks.values()):
             out.named.add(case.id)
+        if any(ask.labels is not None for ask in asks.values()):
+            out.labelled.add(case.id)
         for arm, ask in asks.items():
             key = ask_key(case, ask, options)
             if key in known:
@@ -484,13 +498,17 @@ def arm_pairs(arms: Sequence[str]) -> list[tuple[str, str]]:
 
 
 def _strata(run: DiagnosisRun) -> dict[str, list[dict[str, Any]]] | None:
-    """The differences apart for logs with and without failing-test groups to show."""
-    if "pinpoint+groups" not in run.arms:
+    """The differences apart for logs with and without failing-test groups (or step labels)
+    to show: only those logs can differ between the arms that add them."""
+    kinds: dict[str, Callable[[str], bool]] = {}
+    if "pinpoint+groups" in run.arms:
+        kinds["without failing-test groups"] = lambda cid: cid not in run.grouped
+        kinds["with failing-test groups"] = lambda cid: cid in run.grouped
+    if "pinpoint+groups+steps" in run.arms:
+        kinds["without step labels"] = lambda cid: cid not in run.labelled
+        kinds["with step labels"] = lambda cid: cid in run.labelled
+    if not kinds:
         return None
-    kinds: dict[str, Callable[[str], bool]] = {
-        "without failing-test groups": lambda cid: cid not in run.grouped,
-        "with failing-test groups": lambda cid: cid in run.grouped,
-    }
     return {
         kind: [asdict(cited_delta(run, a, b, only=only)) for a, b in arm_pairs(run.arms)]
         for kind, only in kinds.items()
@@ -507,6 +525,7 @@ def diagnosis_report(run: DiagnosisRun) -> dict[str, Any]:
         "complete": len(run.complete()),
         "grouped": sorted(run.grouped),
         "steps_named": len(run.named & set(run.complete())),
+        "step_labelled": len(run.labelled & set(run.complete())),
         "provider_errors": run.provider_errors,
         "model_calls": run.calls,
         "answers_reused": run.reused,
