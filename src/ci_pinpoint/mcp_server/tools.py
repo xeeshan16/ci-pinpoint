@@ -33,14 +33,15 @@ import httpx
 from ci_pinpoint.changes import Changes, DiffError, git_diff
 from ci_pinpoint.config import ConfigError, Settings
 from ci_pinpoint.failures import failure_report, short_test_name
-from ci_pinpoint.ingest import GitHubError, GitLabError, SourceError, load_sources
+from ci_pinpoint.history import Baseline
+from ci_pinpoint.ingest import GitHubError, GitLabError, SourceError, load_passing, load_sources
 from ci_pinpoint.injection import instruction_like
 from ci_pinpoint.mcp_server.protocol import InvalidParamsError, Progress, Tool, ToolResult
 from ci_pinpoint.models import LineKind, LogLine, NormalizedLog, RawLog
 from ci_pinpoint.normalize import normalize
-from ci_pinpoint.pipeline import explain
+from ci_pinpoint.pipeline import explain, passing_baseline
 from ci_pinpoint.redact import redact_log
-from ci_pinpoint.render import excerpt_lines, render_markdown
+from ci_pinpoint.render import excerpt_lines, history_lines, render_markdown
 from ci_pinpoint.runtime import Runtime
 from ci_pinpoint.steps import prompt_names
 
@@ -72,6 +73,15 @@ DIFF_BASE_SCHEMA = {
     "The change since then (git diff <base>...HEAD in the first allowed directory) is "
     "matched against the log: the brief lists the changed files the failure points at and "
     "the model may name the culprit.",
+}
+COMPARE_PASSING_SCHEMA = {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 10,
+    "description": "GitHub Actions only: compare each failed job with up to this many passing "
+    "runs of the same job (a passing re-run of the same commit first). Error lines they also "
+    "printed are set aside, and the brief says how many are new; none new means flaky, or a "
+    "cause the log does not print. Costs one log download per run. Default 0 (off).",
 }
 BUDGET_SCHEMA = {
     "type": "integer",
@@ -224,6 +234,23 @@ class LogStore:
                 self._cache.popitem(last=False)
         return jobs
 
+    def passing(self, jobs: Sequence[LoadedJob], limit: int) -> dict[str, Baseline]:
+        """Baselines from passing runs of each job, by source (not cached: runs move on)."""
+        try:
+            found = load_passing(
+                [job.raw for job in jobs],
+                limit,
+                env=self._env,
+                api_url=self._settings.github_api_url,
+                timeout_s=self._settings.timeout_s,
+                transport=self._transport,
+            )
+        except SourceError as exc:
+            raise ToolInputError(str(exc).replace("--compare-passing", "compare_passing")) from exc
+        return {
+            source: passing_baseline(runs, self._settings) for source, runs in found.items() if runs
+        }
+
 
 def select_jobs(jobs: list[LoadedJob], job: str | None) -> list[LoadedJob]:
     if not job:
@@ -278,6 +305,12 @@ class Toolbox:
 
         return run
 
+    def _baselines(self, args: Mapping[str, Any], jobs: Sequence[LoadedJob]) -> dict[str, Baseline]:
+        limit = _int(args, "compare_passing", self.runtime.settings.compare_passing, 0, 10)
+        if not limit:
+            return {}
+        return self.store.passing(jobs, limit)
+
     def _changes(self, args: Mapping[str, Any]) -> Changes | None:
         base = _str(args, "diff_base")
         if not base:
@@ -292,6 +325,9 @@ class Toolbox:
         changes = self._changes(args)
         progress(0, None, "fetching the log")
         jobs = self._jobs(args)
+        if args.get("compare_passing"):
+            progress(0, None, "fetching passing runs of the same job")
+        baselines = self._baselines(args, jobs)
         chat = self.runtime.chat
         texts: list[str] = []
         briefs: list[dict[str, Any]] = []
@@ -305,6 +341,7 @@ class Toolbox:
                 ranker=self.runtime.ranker,
                 cache=self.runtime.cache,
                 changes=changes,
+                baseline=baselines.get(job.raw.source),
             )
             verified = brief.diagnosis is not None and brief.diagnosis.verified
             texts.append(
@@ -325,9 +362,16 @@ class Toolbox:
     def get_excerpt(self, args: Mapping[str, Any], progress: Progress) -> ToolResult:
         settings = self._settings(args)
         jobs = self._jobs(args)
+        baselines = self._baselines(args, jobs)
         parts = []
         for job in jobs:
-            brief = explain(job.raw, settings, None, ranker=self.runtime.ranker)
+            brief = explain(
+                job.raw,
+                settings,
+                None,
+                ranker=self.runtime.ranker,
+                baseline=baselines.get(job.raw.source),
+            )
             s = brief.stats
             head = [
                 f"## {job.label}",
@@ -338,6 +382,8 @@ class Toolbox:
             ]
             if brief.redactions:
                 head.append(f"{sum(brief.redactions.values())} secret(s) redacted")
+            if brief.history is not None:
+                head += history_lines(brief.history)
             parts.append("\n".join(head) + "\n\n" + _excerpt_block(brief))
         return ToolResult(text=_cap(UNTRUSTED_NOTE + "\n\n" + "\n\n".join(parts)))
 
@@ -450,13 +496,16 @@ class Toolbox:
                 "a short brief: summary, root cause, evidence lines (each checked against the "
                 "log), and a suggested fix. Use this first instead of reading the raw log. "
                 "Pass diff_base to also learn which of your branch's changes the failure "
-                "points at. Can take a minute with a local model.",
+                "points at, and compare_passing (e.g. 3) for a GitHub Actions run to learn "
+                "whether anything in the log is new or the job is flaky. Can take a minute "
+                "with a local model.",
                 input_schema={
                     "type": "object",
                     "properties": {
                         **common,
                         "budget_tokens": BUDGET_SCHEMA,
                         "diff_base": DIFF_BASE_SCHEMA,
+                        "compare_passing": COMPARE_PASSING_SCHEMA,
                     },
                     "required": ["source"],
                     "additionalProperties": False,
@@ -476,7 +525,11 @@ class Toolbox:
                 "without a model call (fast). Use when you want to judge the failure yourself.",
                 input_schema={
                     "type": "object",
-                    "properties": {**common, "budget_tokens": BUDGET_SCHEMA},
+                    "properties": {
+                        **common,
+                        "budget_tokens": BUDGET_SCHEMA,
+                        "compare_passing": COMPARE_PASSING_SCHEMA,
+                    },
                     "required": ["source"],
                     "additionalProperties": False,
                 },

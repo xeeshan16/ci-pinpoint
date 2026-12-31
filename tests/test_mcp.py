@@ -612,3 +612,57 @@ def test_diagnose_run_with_diff_base_names_the_changed_file(tmp_path: Path) -> N
     bad = _run_tool(box, "diagnose_run", {"source": "ci.log", "diff_base": "nope"})
     assert bad.is_error
     assert "git diff nope...HEAD failed" in bad.text
+
+
+def _passing_transport() -> httpx.MockTransport:
+    """A failed eval job and a passing run of it, with this project's real logs."""
+    history = Path(__file__).parent / "fixtures" / "history"
+    logs = {
+        "11": gzip.decompress((history / "eval-zenodo-403-failed.log.gz").read_bytes()),
+        "61": gzip.decompress((history / "eval-passing.log.gz").read_bytes()),
+    }
+
+    def job(job_id: int, conclusion: str) -> dict[str, Any]:
+        return {"id": job_id, "name": "eval", "conclusion": conclusion, "steps": []}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/repos/acme/app/actions")
+        if path == "/runs/5/jobs":
+            return httpx.Response(200, json={"total_count": 1, "jobs": [job(11, "failure")]})
+        if path == "/runs/6/jobs":
+            return httpx.Response(200, json={"total_count": 1, "jobs": [job(61, "success")]})
+        if path == "/runs/5":
+            return httpx.Response(
+                200,
+                json={"head_sha": "a", "head_branch": "main", "workflow_id": 7, "run_attempt": 1},
+            )
+        if path == "/workflows/7/runs":
+            return httpx.Response(200, json={"workflow_runs": [{"id": 6, "head_sha": "b"}]})
+        if path.endswith("/logs"):
+            return httpx.Response(200, content=logs[path.split("/")[-2]])
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler)
+
+
+def test_compare_passing_sets_aside_what_passing_runs_print() -> None:
+    box = _toolbox(transport=_passing_transport(), env={"GITHUB_TOKEN": "t"})
+    url = "https://github.com/acme/app/actions/runs/5"
+    excerpt = _run_tool(box, "get_excerpt", {"source": url, "compare_passing": 2})
+    assert not excerpt.is_error
+    assert "Compared with 1 passing run(s) of this job" in excerpt.text
+    assert "could not read Zenodo record" in excerpt.text
+    plain = _run_tool(box, "get_excerpt", {"source": url})
+    assert "uv.toml" in plain.text
+    assert "uv.toml" not in excerpt.text
+    diagnosed = _run_tool(box, "diagnose_run", {"source": url, "compare_passing": 1})
+    assert diagnosed.structured is not None
+    history = diagnosed.structured["briefs"][0]["history"]
+    assert history["new_errors"] >= 1
+    assert history["set_aside"] >= 1
+
+
+def test_compare_passing_needs_a_github_run() -> None:
+    result = _run_tool(_toolbox(), "get_excerpt", {"source": _rel(POSTGRES), "compare_passing": 3})
+    assert result.is_error
+    assert "compare_passing needs a GitHub Actions" in result.text

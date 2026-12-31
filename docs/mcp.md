@@ -28,6 +28,11 @@ hunk behind each; the model may name one as the culprit. An agent that broke CI 
 branch can ask *"CI failed on <run URL>; which of my changes did it?"* and get the file and
 the line back.
 
+`diagnose_run` and `get_excerpt` also take `compare_passing` (0 to 10, GitHub Actions only):
+the server fetches up to that many passing runs of the same job, sets aside the error lines
+they also printed, and says how many are new. When none is new the brief opens with that,
+so an agent that hit a flaky job learns to re-run it rather than "fix" an old warning.
+
 `list_failures` is for jobs that fail many tests: it returns every cause group (largest
 first, up to 20) with up to 20 test names each and the exact count, so an agent can fix one
 cause, then read the next group's lines with `get_log_lines`. The brief from `diagnose_run`

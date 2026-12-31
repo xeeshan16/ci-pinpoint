@@ -17,6 +17,8 @@ args=(explain "$source_ref" --format text --show-excerpt --json-out "$json_out")
 [[ -n "${INPUT_BUDGET:-}" ]] && args+=(--budget "$INPUT_BUDGET")
 [[ -n "${INPUT_MODEL:-}" ]] && args+=(--model "$INPUT_MODEL")
 [[ -n "${INPUT_BASE_URL:-}" ]] && args+=(--base-url "$INPUT_BASE_URL")
+compare="${INPUT_COMPARE_PASSING:-0}"
+[[ -n "$compare" && "$compare" != "0" ]] && args+=(--compare-passing "$compare")
 
 diff_base="${INPUT_DIFF_BASE:-}"
 if [[ -n "$diff_base" ]]; then
@@ -45,20 +47,24 @@ code=$?
 set -e
 
 diagnosed=false
+nothing_new=false
 summary=""
 if [[ -f "$json_out" ]]; then
-  read -r diagnosed summary < <(python3 - "$json_out" <<'PY'
+  read -r diagnosed nothing_new summary < <(python3 - "$json_out" <<'PY'
 import json, sys
 briefs = json.load(open(sys.argv[1], encoding="utf-8"))
 ok = bool(briefs) and all((b.get("diagnosis") or {}).get("verified") for b in briefs)
+history = [b.get("history") for b in briefs]
+old = bool(briefs) and all(h is not None and h["nothing_new"] for h in history)
 first = next((b["diagnosis"]["diagnosis"]["summary"] for b in briefs if b.get("diagnosis")), "")
-print("true" if ok else "false", " ".join(first.split())[:500])
+print("true" if ok else "false", "true" if old else "false", " ".join(first.split())[:500])
 PY
   )
 fi
 {
   echo "brief-json=$json_out"
   echo "diagnosed=$diagnosed"
+  echo "nothing-new=$nothing_new"
   echo "summary=$summary"
 } >> "$GITHUB_OUTPUT"
 

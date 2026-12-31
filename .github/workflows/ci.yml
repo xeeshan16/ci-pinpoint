@@ -161,8 +161,17 @@ jobs:
         with:
           source: https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/40330806643
           provider: fake
+      - name: the same run, compared with passing runs of the job
+        id: passing
+        uses: ./
+        with:
+          source: https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/40330806643
+          compare-passing: "2"
+          no-llm: "true"
       - name: check the outputs and the job summary
         env:
+          PASSING_JSON: ${{ steps.passing.outputs.brief-json }}
+          PASSING_NOTHING_NEW: ${{ steps.passing.outputs.nothing-new }}
           FILE_DIAGNOSED: ${{ steps.file.outputs.diagnosed }}
           FILE_JSON: ${{ steps.file.outputs.brief-json }}
           RUN_DIAGNOSED: ${{ steps.run.outputs.diagnosed }}
@@ -176,6 +185,7 @@ jobs:
           test "$RUN_DIAGNOSED" = true
           case "$RUN_SUMMARY" in "[fake provider]"*) ;; *) exit 1 ;; esac
           test "$FILE_JSON" != "$RUN_JSON"
+          test "$PASSING_NOTHING_NEW" = false
           python3 - <<'PY'
           import json, os
           file_briefs = json.load(open(os.environ["FILE_JSON"]))
@@ -186,6 +196,9 @@ jobs:
           assert [b["job_name"] for b in briefs] == ["docker image, compose demo smoke test"]
           assert briefs[0]["failed_steps"] == ["Smoke test"]
           assert briefs[0]["diagnosis"]["provider"] == "fake"
+          compared = json.load(open(os.environ["PASSING_JSON"]))[0]["history"]
+          assert len(compared["passing_runs"]) == 2, compared
+          assert compared["new_errors"] >= 1, compared
           changes = json.load(open(os.environ["DIFF_JSON"]))[0]["changes"]
           assert changes["source"] == "git diff HEAD~1...HEAD", changes
           assert changes["files_changed"] >= 1, changes

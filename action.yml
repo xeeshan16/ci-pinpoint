@@ -52,6 +52,15 @@ inputs:
       warns and diagnoses without the diff.
     required: false
     default: ""
+  compare-passing:
+    description: >-
+      Compare each failed job with up to this many passing runs of the same job (a passing
+      re-run of the same commit first, then recent runs on the branch and the default
+      branch), and set aside error lines they also printed: deprecation warnings, cache
+      misses and other noise that is not the failure. 0 (the default) turns it off; at most
+      10. Needs the github-token to read Actions logs.
+    required: false
+    default: "0"
   annotate:
     description: Add a notice annotation per failed job to the run page.
     required: false
@@ -71,6 +80,11 @@ outputs:
   diagnosed:
     description: "'true' when every failed job got a diagnosis with a verified citation."
     value: ${{ steps.explain.outputs.diagnosed }}
+  nothing-new:
+    description: >-
+      'true' when passing runs were compared and no failed job printed an error line they did
+      not: the failure is likely flaky, or its cause is not in the log.
+    value: ${{ steps.explain.outputs.nothing-new }}
 
 runs:
   using: composite
@@ -100,6 +114,7 @@ runs:
         INPUT_BUDGET: ${{ inputs.budget }}
         INPUT_NO_LLM: ${{ inputs.no-llm }}
         INPUT_DIFF_BASE: ${{ inputs.diff-base }}
+        INPUT_COMPARE_PASSING: ${{ inputs.compare-passing }}
         INPUT_ANNOTATE: ${{ inputs.annotate }}
         CI_PINPOINT_CACHE_DIR: ${{ runner.temp }}/ci-pinpoint-cache
       run: bash "$GITHUB_ACTION_PATH/scripts/action-explain.sh"
