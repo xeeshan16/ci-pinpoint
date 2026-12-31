@@ -1,0 +1,46 @@
+# Failed GitHub Actions jobs of this project's public sibling repositories
+# (xeeshan16/ci-pinpoint, upgrade-impact, kafka-llm-enricher): every failed job of a
+# failed run whose log GitHub still kept on 2026-12-31. Each row: job URL, a TAB, and
+# text from the line that states why the job failed, labelled by hand by reading the
+# log (the last line containing it is the cause line). An empty cause: no single line
+# states it (an eval gate whose threshold is only in the command). Used by
+# scripts/history_scan.py.
+https://github.com/xeeshan16/ci-pinpoint/actions/runs/51338474144/job/158607005193	could not read Zenodo record
+https://github.com/xeeshan16/ci-pinpoint/actions/runs/50494150377/job/155803122204	E501 Line too long
+https://github.com/xeeshan16/ci-pinpoint/actions/runs/50301919612/job/155157915679	ValueError: Invalid IPv6 URL
+https://github.com/xeeshan16/ci-pinpoint/actions/runs/49112652744/job/151075785268	the response contains terminal escape sequences
+https://github.com/xeeshan16/ci-pinpoint/actions/runs/42823926640/job/129856917565	
+https://github.com/xeeshan16/upgrade-impact/actions/runs/52526969189/job/162510383094	E       AssertionError: assert 0 > 0
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/52756712701/job/163286920049	variable f is already defined
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/52756712701/job/163286920564	variable f is already defined
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/52756712701/job/163286920582	variable f is already defined
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/52756712701/job/163286920621	variable f is already defined
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/52756001689/job/163284507438	variable f is already defined
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/52756001689/job/163284507520	variable f is already defined
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/52756001689/job/163284507635	variable f is already defined
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/52756001689/job/163284507830	variable f is already defined
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/52755768250/job/163283748422	local variables referenced from a guard must be final
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/52755768250/job/163283748789	local variables referenced from a guard must be final
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/52755768250/job/163283748879	local variables referenced from a guard must be final
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/52755768250/job/163283749065	local variables referenced from a guard must be final
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/52113150364/job/161140569204	PostgresBudgetStoreIT.aWaitingReplicaIsWokenByTheReleaseNotice -- Time elapsed
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/52113150364/job/161140569245	PostgresBudgetStoreIT.aWaitingReplicaIsWokenByTheReleaseNotice -- Time elapsed
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/49545588943/job/152545901050	overlaps with existing replacements
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/49545588943/job/152545901513	wget: Failed to fetch
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/49545588943/job/152545901539	overlaps with existing replacements
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/49545588943/job/152545901610	overlaps with existing replacements
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/49545588943/job/152545901655	overlaps with existing replacements
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/48064795545/job/147471871405	The following files had format violations
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/48064795545/job/147471871421	Code is not formatted. Run ./mvnw spotless:apply
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/40508708933/job/122204625037	The following files had format violations
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/40508708933/job/122204625292	Code is not formatted. Run ./mvnw spotless:apply
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/40330806643/job/121599413328	MISSING              gen_ai_request_model
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/40330115135/job/121596980559	grep: write error: Broken pipe
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/40196005593/job/121176855639	Error creating bean with name 'enricherPipelineRegistry'
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/40097250912/job/120881977701	Code is not formatted. Run ./mvnw spotless:apply
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/39959129507/job/120432359277	keyLanesRunInParallelButNeverTwoRecordsOfOneKeyAtOnce -- Time elapsed
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/39784516064/job/119844028663	Connection to localhost:5432 refused
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/39606139103/job/119242694853	Could not transfer artifact org.mockito
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/39605175086/job/119239402066	advertised.listeners cannot use the nonroutable meta-address
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/39604787479/job/119238086845	getNewTopics() is not public in
+https://github.com/xeeshan16/kafka-llm-enricher/actions/runs/39604787479/job/119238087422	Code is not formatted. Run ./mvnw spotless:apply

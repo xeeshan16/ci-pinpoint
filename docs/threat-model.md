@@ -67,6 +67,20 @@ from a fork writes them.
   --no-textconv`, so a crafted value cannot add options or run a configured diff driver.
   The MCP server runs it in its first allowed directory.
 
+### 1c. Passing runs that hide the cause
+With `--compare-passing`, `--passing-log`, the action's `compare-passing` input or the MCP
+`compare_passing` argument, lines that passing runs of the job also printed are set aside.
+Whoever controls such a run's output could set aside the line that explains this failure.
+
+- Passing logs never reach a model, and set-aside lines are not removed: they keep a tenth
+  of their score, are marked `≈` when shown, and the failed step's tail is shown whole. The
+  brief lists how many were set aside and where.
+- Only runs of the same workflow, built from the same repository, count (the base repository
+  on the default branch). The workflow-runs `branch` filter matches a name, so without this a
+  fork's pull request on a branch named like ours could supply a "passing run".
+- Matching is exact on masked lines; a line needs 8 characters after masking to match at all.
+- Passing logs are redacted like the failed one before matching, and size-capped.
+
 ### 2. Fabricated or mis-attributed evidence
 A model may cite a line that is not in the log, or cite the wrong number.
 

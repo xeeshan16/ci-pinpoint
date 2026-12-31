@@ -47,10 +47,21 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
   category. Since the schema limits (below) no reply has been cut off, so this matters only
   for hosted models and servers without grammar support; measure it on LogChunks before
   changing the order whose effect on the category was measured.
+- **Measure "nothing new" on real flakes.** None of the 39 failed jobs in
+  `data/history-jobs.tsv` was flaky. Collect public jobs that failed and passed on a re-run of
+  the same commit, label them, and report how often the brief says nothing is new, against
+  the 39 real failures where it never did. Then decide whether the prompt should hear it.
+  *Good first issue:* `scripts/history_scan.py`, `data/history-jobs.tsv`.
 - **MCP protocol 2026-07-28.** Support the newer handshake and `server/discover` so
   clients that only speak it can connect (today the server relies on their fallback).
 
 ## Done since v0.1.0
+
+- **What passing runs also print is set aside** (unreleased): `--compare-passing` /
+  `--passing-log`, the action's `compare-passing` input and `nothing-new` output, MCP
+  `compare_passing`. On 39 real failed jobs, error-like excerpt lines passing runs also print
+  went from 69 to 26 with no labelled cause lost
+  ([ADR 0017](adr/0017-set-aside-what-passing-runs-also-print.md)).
 
 - **The excerpt is in log order** (unreleased): a block with a hole that a failed step's tail
   fills is split, so no block reaches past another (3 of 6 GitHub Actions fixtures were
@@ -138,9 +149,8 @@ and names the files to start from; see [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Later
 
-- **Flaky-failure detection.** Compare the failure's templates with the last N runs of
-  the same job; if the same block appears in passing runs too, say so instead of
-  diagnosing a code change.
+- **Passing runs from GitLab.** `--compare-passing` reads GitHub Actions only; GitLab's
+  jobs API can list the same job's successful runs on a ref.
 - **Other CI systems by URL.** CircleCI, Buildkite and Jenkins console URLs (files and
   stdin already work for any CI).
 - **A PR comment mode for the action**, updating one comment per run instead of the job

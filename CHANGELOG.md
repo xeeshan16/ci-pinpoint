@@ -19,6 +19,20 @@ All notable changes to this project are documented here. The format follows
   they are text the build printed.
 
 ### Added
+- `--compare-passing N` / `CI_PINPOINT_COMPARE_PASSING`, the action's `compare-passing` input
+  and the MCP `compare_passing` argument: each failed GitHub Actions job is compared with up
+  to N passing runs of the same job (a passing re-run of the same commit first, then recent
+  runs of the same workflow on the branch and the default branch, built from the same
+  repository). Error lines they also printed are set aside: they seed no excerpt block and
+  are marked `≈` when shown. The brief (`history` in JSON) counts error lines set aside and
+  new, and when neither an error line nor a line ending the failed step is new it says the
+  job may be flaky or the cause is not in the log; the action's `nothing-new` output exposes
+  that. `--passing-log PATH` (repeatable) takes passing logs for any CI. On 39 real failed
+  jobs of this project and its sibling repositories, 61 of 413 error lines were set aside,
+  error-like lines that passing runs also print fell from 69 to 26 in the excerpts, and the
+  labelled cause stayed in the same 33 of 34 excerpts and was never set aside
+  ([ADR 0017](docs/adr/0017-set-aside-what-passing-runs-also-print.md),
+  `scripts/history_scan.py`, `data/history-jobs.tsv`).
 - `--step-labels` / `CI_PINPOINT_STEP_LABELS=true`: each excerpt block in the prompt is
   preceded by a label naming its CI step and whether that step reported an error (on
   Travis, the fold whose command the exit line quotes). Labels cannot be printed by the
@@ -38,6 +52,8 @@ All notable changes to this project are documented here. The format follows
   and for every log that loses recall, the labelled lines it no longer shows.
 
 ### Fixed
+- GitHub requests are retried twice with back-off on a dropped connection, a timeout, 429
+  and 5xx. One `Connection reset by peer` used to end the whole command.
 - The excerpt shows its lines in log order. A block chosen after a failed step's tail keeps
   only the lines not shown yet, and when the tail sat inside it (the middle of a stack trace)
   the block had a hole; blocks were shown one after the other, so the prompt and the text

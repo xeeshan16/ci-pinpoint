@@ -1278,3 +1278,54 @@ Built:
 
 Verified locally: ruff, ruff format, mypy strict, 811 tests (45 new). The model comparison
 ran only in CI: Zenodo is not reachable from this sandbox.
+
+## Maintenance — 2026-12-31: set aside what passing runs also print
+
+Why: CI was green on main in all three finished repositories, and ci-pinpoint had waited
+longest (last work 12-28). The open roadmap items above it need a model on a GPU, a key, or
+logs this sandbox cannot fetch (Zenodo, other people's repositories). "Flaky-failure
+detection" (Later) can be built and measured on real logs here: this project's own CI and
+its two sibling repositories are readable, failed and passing runs alike.
+
+Built:
+
+- `history`: masked-line baselines from passing runs; `heuristics.score_lines(seen=...)`
+  keeps a tenth of the score of a line a passing run printed, so it seeds nothing;
+  `Brief.history` counts error lines set aside and new, and the lines ending each failed step
+  that are new; `failed_step_tails` is shared with candidate selection (no behaviour change).
+- `ingest.github.find_passing_jobs`: other attempts of the same run, then the newest
+  completed runs of the workflow on the branch and the default branch, same job name,
+  `success`, same head repository. `load_passing` logs a GitHub error and goes on without
+  the comparison.
+- `--compare-passing N`, `--passing-log PATH`, `CI_PINPOINT_COMPARE_PASSING`, the action's
+  `compare-passing` input and `nothing-new` output, MCP `compare_passing` on `diagnose_run`
+  and `get_excerpt`. Text and Markdown say what is new first; the excerpt marks `≈`.
+- `scripts/history_scan.py`, `data/history-jobs.tsv` (39 jobs, causes labelled by hand),
+  ADR 0017, threat model 1c.
+
+Found on real input while building:
+
+- The first scan died on one `Connection reset by peer`: the GitHub client had no retries.
+  It now retries twice with back-off on dropped connections, timeouts, 429 and 5xx.
+- The first "nothing new" rule (no new error line) was wrong on 2 of 39 real failures. On
+  the replay job the cause, `the response contains terminal escape sequences`, has no error
+  word and never seeds. The lines ending the failed step now count too: 0 of 39 since.
+- A fork's pull request runs under its own branch name, which the runs API's `branch` filter
+  cannot tell from ours; candidates must come from the same head repository.
+- Writing the console example showed the "no error lines" sentence printed after a real
+  count, from an `else` attached to the wrong `if`; fixed with a test that counts sentences.
+
+Measured (locally, no model, 2026-12-31, up to 3 passing runs, 2,000 tokens;
+[results](results/passing-runs-2026-12-31.md)):
+
+- 39 of 39 failed jobs had a passing run of the same job; none on the same commit.
+- 61 of 413 error lines set aside. Error-like lines passing runs also print, in the excerpt:
+  69 → 26 (jobs with any: 21 → 11; 15 of the 26 in one eval-gate job's result table).
+- Labelled cause in the excerpt: 33 of 34 before and after; set aside in 0 of 34.
+- "Nothing new": 0 of 39 (2 with the first rule, both wrong).
+- Not measured: whether "nothing new" catches real flakes (none of the 39 is flaky; on the
+  roadmap), and the effect on a model's answers (the prompt is unchanged, only the lines).
+
+Verified locally: ruff, ruff format, mypy strict and the full suite (840 pass, 3 skipped; 29 new), plus the
+live GitHub tests (`CI_PINPOINT_LIVE_GITHUB=1`) and the action script run by hand against
+kafka-llm-enricher run 40330806643. The action step in CI runs only there.

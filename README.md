@@ -124,7 +124,8 @@ agents and scripts), `--no-llm` (just the selected lines), `--budget 4000` (exce
 tokens), `--diff-base origin/main` or `--diff pr.diff` (which changed files the failure
 points at, below), `--rerank` (one extra model call to re-rank candidate blocks),
 `--no-test-groups` (don't show the model the failing-test groups, which it sees by default, below),
-`--no-redact`, `--show-excerpt`, `-v`.
+`--compare-passing 3` or `--passing-log passing.log` (set aside what passing runs of the job
+also print, below), `--no-redact`, `--show-excerpt`, `-v`.
 
 Exit codes: `0` diagnosed with at least one verified citation (or `--no-llm`), `1` the model
 could not produce a verified diagnosis (the selected lines are still printed), `2` bad input
@@ -297,6 +298,55 @@ frames were cited, so nothing was added. Without groups it cited the labelled
 `IllegalStateException … unknown PII type` line. Temperature 0 on a CPU runner did not give
 the same reply on two days, so one-log comparisons here are anecdotes.
 
+### Is it my change, or noise? (passing runs)
+
+A failed log is full of lines that look like errors and are printed on every run: setup
+actions that cannot find a config file, deprecation warnings, a test suite logging the
+exceptions it expects. `--compare-passing N` fetches up to N passing runs of the same job
+(a passing re-run of the same commit first, then recent runs on the branch and the default
+branch, same repository only) and sets aside every error line they also printed, so the
+excerpt goes to what only the failed run said. No model is involved. This project's own
+eval job, when Zenodo refused the dataset download (the real logs are in
+`tests/fixtures/history`; `--passing-log` takes passing logs for any CI):
+
+```console
+$ ci-pinpoint explain tests/fixtures/history/eval-zenodo-403-failed.log.gz --no-llm
+  excerpt: 540 of ~5,156 tokens (89.5% smaller), 4 block(s)
+
+  L132    (node:2120) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. ...
+  L135    Could not find file: /home/runner/work/ci-pinpoint/ci-pinpoint/uv.toml
+  ...
+
+$ ci-pinpoint explain tests/fixtures/history/eval-zenodo-403-failed.log.gz --no-llm \
+    --passing-log tests/fixtures/history/eval-passing.log.gz
+  Compared with 1 passing run(s) of this job: 1 error line(s) they also printed were set aside (L135); 1 new (L281).
+
+  excerpt: 337 of ~5,156 tokens (93.5% smaller), 3 block(s)
+
+  ≈ looks like an error, but a passing run of this job printed it too
+  L266     Run uv run ci-pinpoint eval --fetch --data .data/logchunks --split dev \
+  ...
+  L271   ≈   --out reports/eval-all --fail-under 0.75
+  ...
+  L281     ci-pinpoint: could not read Zenodo record 3632351: Client error '403 Forbidden' for url 'https://zenodo.org/api/records/3632351'
+  L283     Process completed with exit code 2.
+```
+
+From a URL it is `ci-pinpoint explain <run or job URL> --compare-passing 3` (one log
+download per passing run and up to about 40 API calls per job). When no error line and no
+line ending the failed step is new, the brief says so first: the job may be flaky (likely,
+when it passed on the same commit), or the cause is not in the log, such as a timeout or a
+killed runner. The action exposes that as the `nothing-new` output.
+
+Measured on every failed job of this project and its two sibling repositories that GitHub
+still kept logs for (39 jobs, causes labelled by hand,
+[results](docs/results/passing-runs-2026-12-31.md), [ADR 0017](docs/adr/0017-set-aside-what-passing-runs-also-print.md)):
+61 of 413 error lines were set aside, and error-like lines that passing runs also print fell
+from 69 to 26 in the excerpts (jobs with any: 21 to 11). The labelled cause was in the
+excerpt in the same 33 of 34 jobs before and after and was never set aside, so on these logs
+the comparison cleared noise but added no cause. None of the 39 was flaky, so how often
+"nothing new" catches a real flake is not measured; it was wrongly said for none of them.
+
 ### From a coding agent (MCP)
 
 `ci-pinpoint mcp` is an MCP server over stdio with five tools: `diagnose_run` (the brief),
@@ -364,8 +414,9 @@ adds an annotation per failed job, and exposes the brief as outputs:
 Without a model configured it reports the selected log lines only (a hosted runner has no
 local Ollama). Inputs: `source` (defaults to the current run), `provider`, `model`,
 `base-url`, `budget`, `no-llm`, `annotate`, `github-token`, `diff-base` (rank the changed
-files the failure points at; a base missing from the checkout only warns). Outputs: `brief-json`,
-`summary`, `diagnosed`. More in [examples/workflows](examples/workflows), including a
+files the failure points at; a base missing from the checkout only warns), `compare-passing`
+(compare with up to N passing runs of the same job, above). Outputs: `brief-json`,
+`summary`, `diagnosed`, `nothing-new`. More in [examples/workflows](examples/workflows), including a
 `workflow_run` variant for explaining another workflow's failures. Outputs contain model
 text derived from the log: pass them to scripts through `env`, never inline with `${{ }}`.
 The CLI has the same pieces for other CI systems: `--summary-file`, `--json-out` and
@@ -393,6 +444,7 @@ directory (or the file named by `CI_PINPOINT_CONFIG`). See [.env.example](.env.e
 | `CI_PINPOINT_RERANK` | `false` | re-rank candidate blocks with the chat model before selection (`--rerank`) |
 | `CI_PINPOINT_TEST_GROUPS` | `true` | show the model the failing tests grouped by cause and report which groups the diagnosis explains (`--no-test-groups` turns it off) |
 | `CI_PINPOINT_STEP_LABELS` | `false` | label each excerpt block in the prompt with its CI step and whether that step reported an error (`--step-labels`; [ADR 0016](docs/adr/0016-label-each-block-with-its-step.md)) |
+| `CI_PINPOINT_COMPARE_PASSING` | `0` | compare each failed GitHub Actions job with up to this many passing runs of the same job and set aside the error lines they also printed (`--compare-passing`; at most 10) |
 | `CI_PINPOINT_REDACT` | `true` | redact secrets from the log before anything else (`--no-redact` turns it off) |
 | `CI_PINPOINT_CONCURRENCY` | `4` | failed jobs of one run diagnosed at once (`--concurrency`); local models serialise |
 | `CI_PINPOINT_CACHE_DIR` | `~/.cache/ci-pinpoint` | verified briefs and embeddings; `--no-cache` or `CI_PINPOINT_NO_CACHE=1` to bypass, `ci-pinpoint cache clear` to delete |
@@ -423,6 +475,7 @@ flowchart LR
     D -.-> L
     L -.->|top suspects, ids,<br/>redacted hunks| E
     L -.-> G
+    P[passing runs of the same job<br/>--compare-passing / --passing-log] -.->|optional:<br/>set aside lines<br/>they also print| C
     S --> Q[failing tests<br/>grouped by root cause]
     Q --> G
     G --> O1[CLI]
@@ -801,6 +854,11 @@ labelled with the root-cause line(s); a test enforces that selection keeps those
   even on public projects); other CI systems work through files or stdin. The GitLab
   client is tested against the real API's behaviour without a token, and with mocked
   responses for authenticated calls; it has not yet been run with a real token.
+- The passing-run comparison matches masked lines exactly, so output that varies in other
+  ways between runs (random names, reordered parallel output) is never set aside, and a cause
+  that passing runs also print (a warning made fatal by a flag only the failed run set) is
+  set aside and seeds nothing. It fetches from GitHub Actions only; other CI systems need
+  `--passing-log`. Its "nothing new" verdict has not been measured on real flaky failures.
 - The MCP server speaks the stdio handshake protocol (2024-11-05 to 2025-11-25); clients
   that only speak the 2026-07-28 protocol are not supported yet.
 - Redaction uses known formats and secret-named assignments; a secret in an unknown format
