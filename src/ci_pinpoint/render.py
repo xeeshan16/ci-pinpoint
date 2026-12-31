@@ -14,6 +14,7 @@ from ci_pinpoint.models import (
     CitationStatus,
     DiagnosisResult,
     FailureReport,
+    HistoryReport,
 )
 
 FORMATS = ("text", "markdown", "json")
@@ -37,15 +38,22 @@ def _md_code(text: str) -> str:
 
 
 def excerpt_lines(brief: Brief) -> list[str]:
-    """The selected lines as ``L<no> text``, with gaps and folded runs marked."""
+    """The selected lines as ``L<no> text``, with gaps and folded runs marked.
+
+    When passing runs were compared, an error-like line they also printed is marked ``≈``.
+    """
     out: list[str] = []
     previous: int | None = None
+    seen = set(brief.history.excerpt_seen) if brief.history else None
+    if seen:
+        out.append("≈ looks like an error, but a passing run of this job printed it too")
     for block in brief.excerpt:
         folded = {e.after: e for e in block.elided}
         for no, text in block.lines:
             if previous is not None and no != previous + 1:
                 out.append("    …")
-            out.append(f"L{no:<6} {_clip(text)}")
+            mark = ("≈" if no in seen else " ") if seen else ""
+            out.append(f"L{no:<6}{mark} {_clip(text)}")
             previous = no
             if no in folded:
                 e = folded[no]
@@ -74,6 +82,70 @@ def _untrusted(brief: Brief) -> str:
 def _notes(brief: Brief, shape: str) -> list[str]:
     notes = [_redactions(brief), _untrusted(brief) if brief.untrusted_lines else None]
     return [shape.format(note) for note in notes if note]
+
+
+def _line_list(lines: Sequence[int], total: int) -> str:
+    listed = ", ".join(f"L{no}" for no in lines[:5])
+    return listed + (f" and {total - 5} more" if total > 5 else "")
+
+
+def history_lines(report: HistoryReport) -> list[str]:
+    """What comparing with passing runs found, in sentences, most important first."""
+    runs = len(report.passing_runs)
+    same = sum(run.same_commit for run in report.passing_runs)
+    head = f"Compared with {runs} passing run(s) of this job" + (
+        f" ({same} on the same commit)" if same else ""
+    )
+    out: list[str] = []
+    if report.nothing_new:
+        if report.passed_on_same_commit:
+            out.append(
+                "Nothing in this log is new, and the job passed on the same commit: "
+                "likely flaky. Re-run it, and look for a dependence on timing, order or "
+                "the network rather than a code change."
+            )
+        else:
+            out.append(
+                "No error line in this log is new: every one was also printed by a passing "
+                "run. The job may be flaky, or the cause is not in the log (a timeout, a "
+                "killed runner, a step that failed without output)."
+            )
+    elif report.passed_on_same_commit:
+        out.append(
+            "The job passed on the same commit: unless the new lines are about this change, "
+            "the failure may be flaky."
+        )
+    if report.set_aside or report.new_errors:
+        detail = f"{head}: {report.set_aside} error line(s) they also printed were set aside"
+        if report.set_aside:
+            detail += f" ({_line_list(report.set_aside_lines, report.set_aside)})"
+        detail += f"; {report.new_errors} new"
+        if report.new_errors:
+            detail += f" ({_line_list(report.new_error_lines, report.new_errors)})"
+        out.append(detail + ".")
+    else:
+        out.append(f"{head}: no error lines in the failed log.")
+    if report.new_tail_lines and not report.new_errors:
+        out.append(
+            "New at the end of the failed step: "
+            f"{_line_list(report.new_tail_lines, len(report.new_tail_lines))}."
+        )
+    return out
+
+
+def history_text(brief: Brief) -> list[str]:
+    if brief.history is None:
+        return []
+    return ["", *[f"  {line}" for line in history_lines(brief.history)]]
+
+
+def history_markdown(brief: Brief) -> list[str]:
+    if brief.history is None:
+        return []
+    lines = history_lines(brief.history)
+    if brief.history.nothing_new:
+        return ["", f"> ⚠ **{lines[0]}**", *[f"> {line}" for line in lines[1:]]]
+    return ["", *[f"_{line}_" for line in lines]]
 
 
 def _culprit_path(brief: Brief) -> str | None:
@@ -285,6 +357,7 @@ def render_text(brief: Brief, *, show_excerpt: bool = False) -> str:
         out.append(f"  {brief.job_url}")
     if brief.failed_steps:
         out.append(f"  failed step: {', '.join(brief.failed_steps)}")
+    out += history_text(brief)
     d = brief.diagnosis
     if d is not None:
         diag = d.diagnosis
@@ -336,6 +409,7 @@ def render_markdown(brief: Brief, *, show_excerpt: bool = True, category_hint: b
     out = [f"### ✖ {title}"]
     if brief.job_url:
         out.append(f"[{brief.job_url}]({brief.job_url})")
+    out += history_markdown(brief)
     d = brief.diagnosis
     if d is not None:
         diag = d.diagnosis
@@ -422,14 +496,21 @@ def github_annotation(brief: Brief) -> str:
     elif brief.excerpt:
         # The strongest line of the highest-scoring block (blocks are scored in context,
         # single lines only on their own text).
+        # Lines a passing run also printed are the last choice.
+        seen = set(brief.history.excerpt_seen) if brief.history else set()
         best = max(brief.excerpt, key=lambda block: block.score)
-        no, text = max(best.lines, key=lambda line: (score_text(line[1])[0], -line[0]))
+        no, text = max(
+            best.lines,
+            key=lambda line: (line[0] not in seen, score_text(line[1])[0], -line[0]),
+        )
         message = f"No diagnosis. Strongest error line in the excerpt: L{no}: {_clip(text, 300)}"
         if brief.changes is not None and brief.changes.suspects:
             message += f"\nChanged file the log points at most: {brief.changes.suspects[0].path}"
     else:
         message = "No failure lines found in the log."
     message += _failures_annotation(brief.failures)
+    if brief.history is not None:
+        message += "\n" + " ".join(history_lines(brief.history))
     return (
         f"::notice title={_escape_command(_clip(title, 120), prop=True)}::"
         f"{_escape_command(_clip(message, 1500))}"

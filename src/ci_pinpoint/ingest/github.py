@@ -17,11 +17,12 @@ import logging
 import re
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import httpx
 
+from ci_pinpoint.history import PassingRun
 from ci_pinpoint.models import RawLog
 
 RUN_URL = re.compile(
@@ -30,12 +31,15 @@ RUN_URL = re.compile(
 )
 FAILED_CONCLUSIONS = frozenset({"failure", "timed_out"})
 MAX_LOG_BYTES = 64 * 1024 * 1024
-# GET requests are retried on a dropped connection, a timeout, 429 and 5xx: one reset
-# should not end a command that downloads several logs.
+MAX_PASSING_RUNS = 10
+# GET requests are retried on a dropped connection, a timeout, 429 and 5xx: a brief that
+# downloads a log and up to ~40 API calls for passing runs should not die on one reset.
 RETRIES = 2
 RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
 
 log = logging.getLogger(__name__)
+# Workflow runs looked at per branch when searching for passing runs of a job.
+RUNS_SCANNED = 20
 
 
 class GitHubError(RuntimeError):
@@ -143,7 +147,7 @@ class GitHubActionsClient:
             )
         return response
 
-    def jobs(self, ref: RunRef) -> list[dict[str, Any]]:
+    def jobs(self, ref: RunRef, *, all_attempts: bool = False) -> list[dict[str, Any]]:
         base = f"/repos/{ref.owner}/{ref.repo}/actions/runs/{ref.run_id}"
         path = f"{base}/attempts/{ref.attempt}/jobs" if ref.attempt else f"{base}/jobs"
         jobs: list[dict[str, Any]] = []
@@ -151,7 +155,7 @@ class GitHubActionsClient:
         while True:
             params: dict[str, str | int] = {"per_page": 100, "page": page}
             if not ref.attempt:
-                params["filter"] = "latest"
+                params["filter"] = "all" if all_attempts else "latest"
             data = self._get(path, params).json()
             batch = data.get("jobs") or []
             jobs.extend(batch)
@@ -164,6 +168,23 @@ class GitHubActionsClient:
             f"/repos/{ref.owner}/{ref.repo}/actions/jobs/{job_id}"
         ).json()
         return data
+
+    def run(self, ref: RunRef) -> dict[str, Any]:
+        data: dict[str, Any] = self._get(
+            f"/repos/{ref.owner}/{ref.repo}/actions/runs/{ref.run_id}"
+        ).json()
+        return data
+
+    def completed_runs(
+        self, ref: RunRef, workflow_id: int, *, branch: str, limit: int = RUNS_SCANNED
+    ) -> list[dict[str, Any]]:
+        """The newest completed runs of a workflow on a branch, whatever their result."""
+        data = self._get(
+            f"/repos/{ref.owner}/{ref.repo}/actions/workflows/{workflow_id}/runs",
+            {"branch": branch, "status": "completed", "per_page": limit},
+        ).json()
+        runs: list[dict[str, Any]] = data.get("workflow_runs") or []
+        return runs[:limit]
 
     def job_log(self, ref: RunRef, job_id: int) -> str:
         response = self._get(f"/repos/{ref.owner}/{ref.repo}/actions/jobs/{job_id}/logs")
@@ -204,3 +225,83 @@ def fetch_failed_logs(client: GitHubActionsClient, ref: RunRef) -> list[RawLog]:
             )
         )
     return logs
+
+
+def _head_repo(run: Mapping[str, Any]) -> str | None:
+    return (run.get("head_repository") or {}).get("full_name")
+
+
+def find_passing_jobs(
+    client: GitHubActionsClient, failed: RawLog, limit: int
+) -> list[tuple[PassingRun, RunRef, int]]:
+    """Passing runs of the job that produced ``failed``, same commit first.
+
+    Looked for, in order: other attempts of the same workflow run (a re-run that
+    passed), then the newest completed runs of the same workflow on the same
+    branch, then on the default branch. A run counts if its job of the same name
+    succeeded, whatever the rest of the run did. At most ``RUNS_SCANNED`` runs
+    are looked at per branch, so this costs at most about 40 API calls and
+    ``limit`` log downloads.
+    """
+    ref = parse_run_url(failed.source)
+    if ref is None or ref.job_id is None:
+        raise GitHubError(f"{failed.source} is not a GitHub Actions job")
+    limit = max(0, min(limit, MAX_PASSING_RUNS))
+    if limit == 0:
+        return []
+    name = failed.job_name or client.job(ref, ref.job_id).get("name")
+    run = client.run(ref)
+    sha = run.get("head_sha")
+    found: list[tuple[PassingRun, RunRef, int]] = []
+    taken = {ref.job_id}
+
+    def take(candidate: Mapping[str, Any], run_ref: RunRef, same_commit: bool) -> None:
+        job_id = int(candidate["id"])
+        if candidate.get("name") != name or candidate.get("conclusion") != "success":
+            return
+        if job_id in taken:
+            return
+        taken.add(job_id)
+        found.append(
+            (
+                PassingRun(source=f"{run_ref.run_url}/job/{job_id}", same_commit=same_commit),
+                run_ref,
+                job_id,
+            )
+        )
+
+    run_ref = replace(ref, attempt=None, job_id=None)
+    if int(run.get("run_attempt") or 1) > 1:
+        for candidate in client.jobs(run_ref, all_attempts=True):
+            take(candidate, run_ref, True)
+    workflow_id = run.get("workflow_id")
+    base = run.get("repository") or {}
+    # The branch filter matches a name, and a fork's pull request runs under its own
+    # branch name: only runs built from the same repository count, or a stranger's
+    # "passing run" could set aside the very lines that explain this failure.
+    searches = [(run.get("head_branch"), _head_repo(run))]
+    if base.get("default_branch") and base.get("default_branch") != run.get("head_branch"):
+        searches.append((base.get("default_branch"), base.get("full_name") or _head_repo(run)))
+    for branch, repo in searches:
+        if len(found) >= limit or workflow_id is None or not branch:
+            break
+        for other in client.completed_runs(ref, int(workflow_id), branch=str(branch)):
+            if len(found) >= limit:
+                break
+            if int(other["id"]) == ref.run_id or _head_repo(other) != repo:
+                continue
+            other_ref = replace(run_ref, run_id=int(other["id"]))
+            for candidate in client.jobs(other_ref):
+                take(candidate, other_ref, other.get("head_sha") == sha)
+    found.sort(key=lambda item: not item[0].same_commit)  # stable: newest first otherwise
+    return found[:limit]
+
+
+def fetch_passing_logs(
+    client: GitHubActionsClient, failed: RawLog, limit: int
+) -> list[tuple[PassingRun, str]]:
+    """The logs of up to ``limit`` passing runs of the job that produced ``failed``."""
+    return [
+        (passing, client.job_log(run_ref, job_id))
+        for passing, run_ref, job_id in find_passing_jobs(client, failed, limit)
+    ]

@@ -5,7 +5,7 @@ Config file: ``.ci-pinpoint.toml`` in the working directory, or the path in
 ``CI_PINPOINT_`` prefix, lower-cased (``provider``, ``model``, ``base_url``,
 ``budget_tokens``, ``timeout_s``, ``max_retries``, ``max_output_tokens``,
 ``repair_attempts``, ``embedder``, ``embed_model``, ``rerank``, ``redact``,
-``cache_dir``, ``concurrency``, ``test_groups``, ``step_labels``).
+``cache_dir``, ``concurrency``, ``test_groups``, ``step_labels``, ``compare_passing``).
 """
 
 from __future__ import annotations
@@ -61,6 +61,10 @@ class Settings:
     # Put a label before each excerpt block naming its CI step and whether that step
     # reported an error (ADR 0016). Off until it beats the prompt without labels.
     step_labels: bool = False
+    # Compare each failed GitHub Actions job with up to this many passing runs of the
+    # same job and set aside the error lines they also printed (0: off). Costs one log
+    # download per run and up to about 40 API calls per job.
+    compare_passing: int = 0
     github_api_url: str = "https://api.github.com"
 
     def validate(self) -> Settings:
@@ -82,6 +86,8 @@ class Settings:
             raise ConfigError("repair_attempts must be between 0 and 3")
         if not 1 <= self.concurrency <= 32:
             raise ConfigError("concurrency must be between 1 and 32")
+        if not 0 <= self.compare_passing <= 10:
+            raise ConfigError("compare_passing must be between 0 and 10")
         return self
 
 
@@ -102,6 +108,7 @@ _ENV_KEYS = {
     "concurrency": "CI_PINPOINT_CONCURRENCY",
     "test_groups": "CI_PINPOINT_TEST_GROUPS",
     "step_labels": "CI_PINPOINT_STEP_LABELS",
+    "compare_passing": "CI_PINPOINT_COMPARE_PASSING",
     "github_api_url": "GITHUB_API_URL",
 }
 

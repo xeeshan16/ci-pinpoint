@@ -31,10 +31,11 @@ from __future__ import annotations
 import math
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Sequence
+from collections.abc import Container, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol
 
+from ci_pinpoint.history import SEEN_FACTOR
 from ci_pinpoint.models import (
     Block,
     Elision,
@@ -284,7 +285,16 @@ class LogContext:
         return self.scored[line_no].score >= SEED_THRESHOLD
 
 
-def score_lines(log: NormalizedLog, index: TemplateIndex | None = None) -> list[ScoredLine]:
+def score_lines(
+    log: NormalizedLog,
+    index: TemplateIndex | None = None,
+    seen: Container[str] | None = None,
+) -> list[ScoredLine]:
+    """Score every line. ``seen`` holds lines passing runs of the job also printed
+    (see :mod:`ci_pinpoint.history`): those keep a tenth of their score, so they are
+    context, never evidence, and a line that would have seeded a block is marked
+    ``set_aside``.
+    """
     index = index or mine((line.no, line.text) for line in log.lines)
     sections = {s.index: s for s in log.sections}
     scored: list[ScoredLine] = []
@@ -309,13 +319,18 @@ def score_lines(log: NormalizedLog, index: TemplateIndex | None = None) -> list[
             score *= 0.15
             names = (*names, "stack_frame")
         score *= _section_factor(sections[line.section])
+        if seen is not None and score > 0 and line.text in seen:
+            names = (*names, "seen_in_passing")
+            if score >= SEED_THRESHOLD:
+                names = (*names, "set_aside")
+            score *= SEEN_FACTOR
         scored.append(ScoredLine(line, round(score, 3), names))
     return scored
 
 
-def analyse(log: NormalizedLog) -> LogContext:
+def analyse(log: NormalizedLog, seen: Container[str] | None = None) -> LogContext:
     index = mine((line.no, line.text) for line in log.lines)
-    ordered = tuple(score_lines(log, index))
+    ordered = tuple(score_lines(log, index, seen))
     return LogContext(log, index, {s.line.no: s for s in ordered}, ordered)
 
 
@@ -393,11 +408,7 @@ def candidate_blocks(ctx: LogContext) -> list[Block]:
     """Windows around high-scoring lines (never crossing a section boundary),
     merged into blocks, plus the tail of every failed step."""
     log = ctx.log
-    index_of = {line.no: i for i, line in enumerate(log.lines)}
-    bounds = {
-        s.index: (index_of.get(s.first_line, 0), index_of.get(s.last_line, len(log.lines) - 1))
-        for s in log.sections
-    }
+    bounds = section_bounds(log)
 
     windows: list[tuple[int, int, int]] = []
     for i, s in enumerate(ctx.ordered):
@@ -421,6 +432,27 @@ def candidate_blocks(ctx: LogContext) -> list[Block]:
 
     # The last lines of every step that emitted ##[error] are the strongest prior
     # there is, even when they don't contain a single error word.
+    for tail in failed_step_tails(log, bounds):
+        blocks.append(_make_block(tail, ctx, prior=TAIL_PRIOR, tag="failed_step_tail"))
+    return blocks
+
+
+def section_bounds(log: NormalizedLog) -> dict[int, tuple[int, int]]:
+    """Each section's first and last index into ``log.lines``."""
+    index_of = {line.no: i for i, line in enumerate(log.lines)}
+    return {
+        s.index: (index_of.get(s.first_line, 0), index_of.get(s.last_line, len(log.lines) - 1))
+        for s in log.sections
+    }
+
+
+def failed_step_tails(
+    log: NormalizedLog, bounds: dict[int, tuple[int, int]] | None = None
+) -> list[list[LogLine]]:
+    """The last output lines of every step that reported an error, up to its first
+    ``##[error]`` annotation (included), boilerplate left out."""
+    bounds = bounds if bounds is not None else section_bounds(log)
+    tails: list[list[LogLine]] = []
     for section in log.sections:
         if not section.has_error:
             continue
@@ -441,8 +473,8 @@ def candidate_blocks(ctx: LogContext) -> list[Block]:
             first_annotation = annotations[0].no
             before = [line for line in members if line.no < first_annotation]
             tail = [*before[-TAIL_LINES:], annotations[0]]
-        blocks.append(_make_block(tail, ctx, prior=TAIL_PRIOR, tag="failed_step_tail"))
-    return blocks
+        tails.append(tail)
+    return tails
 
 
 def elision_text(elision: Elision) -> str:
@@ -633,10 +665,27 @@ def select_blocks(
 
 
 def build_excerpt(
-    log: NormalizedLog, budget: int, ranker: BlockRanker | None = None, *, fill: bool = True
+    log: NormalizedLog,
+    budget: int,
+    ranker: BlockRanker | None = None,
+    *,
+    fill: bool = True,
+    seen: Container[str] | None = None,
 ) -> Excerpt:
-    ctx = analyse(log)
+    return excerpt_and_context(log, budget, ranker, fill=fill, seen=seen)[0]
+
+
+def excerpt_and_context(
+    log: NormalizedLog,
+    budget: int,
+    ranker: BlockRanker | None = None,
+    *,
+    fill: bool = True,
+    seen: Container[str] | None = None,
+) -> tuple[Excerpt, LogContext]:
+    """:func:`build_excerpt`, also returning the scores it was built from."""
+    ctx = analyse(log, seen)
     blocks = candidate_blocks(ctx)
     if ranker is not None:
         blocks = ranker.rank(blocks, ctx)
-    return select_blocks(blocks, ctx, budget, fill=fill)
+    return select_blocks(blocks, ctx, budget, fill=fill), ctx

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import logging
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -10,9 +11,12 @@ from typing import BinaryIO
 
 import httpx
 
+from ci_pinpoint.history import PassingRun
 from ci_pinpoint.ingest.github import (
     GitHubActionsClient,
+    GitHubError,
     fetch_failed_logs,
+    fetch_passing_logs,
     github_token,
     parse_run_url,
 )
@@ -26,6 +30,8 @@ from ci_pinpoint.ingest.gitlab import (
 from ci_pinpoint.models import RawLog
 
 MAX_FILE_BYTES = 256 * 1024 * 1024
+
+log = logging.getLogger(__name__)
 
 
 class SourceError(ValueError):
@@ -89,3 +95,56 @@ def load_sources(
     if path.stat().st_size > MAX_FILE_BYTES:
         raise SourceError(f"{source} is larger than {MAX_FILE_BYTES // 2**20} MiB")
     return [RawLog(text=_decode(path.read_bytes()), source=str(path))]
+
+
+def load_passing(
+    raws: list[RawLog],
+    limit: int,
+    *,
+    env: Mapping[str, str],
+    api_url: str = "https://api.github.com",
+    timeout_s: float = 60.0,
+    transport: httpx.BaseTransport | None = None,
+) -> dict[str, list[tuple[PassingRun, str]]]:
+    """Passing runs of each failed GitHub Actions job, by the failed log's source.
+
+    A job with no passing run gets an empty list (and so no comparison), and so does a
+    job whose passing runs could not be fetched: the comparison is optional, so a GitHub
+    error here is logged and never stops the diagnosis.
+    """
+    jobs = [raw for raw in raws if parse_run_url(raw.source) is not None]
+    if not jobs:
+        raise SourceError(
+            "--compare-passing needs a GitHub Actions run or job URL; for a log file, "
+            "give passing runs' logs with --passing-log"
+        )
+    client = GitHubActionsClient(
+        token=github_token(env), api_url=api_url, timeout_s=timeout_s, transport=transport
+    )
+    found: dict[str, list[tuple[PassingRun, str]]] = {}
+    try:
+        for raw in jobs:
+            try:
+                found[raw.source] = fetch_passing_logs(client, raw, limit)
+            except GitHubError as exc:
+                log.warning(
+                    "could not fetch passing runs; diagnosing without them",
+                    extra={"source": raw.source, "error": str(exc)},
+                )
+                found[raw.source] = []
+    finally:
+        client.close()
+    return found
+
+
+def read_passing_files(paths: list[str]) -> list[tuple[PassingRun, str]]:
+    """Passing runs' logs given as files (plain or .gz), for any CI."""
+    out: list[tuple[PassingRun, str]] = []
+    for name in paths:
+        path = Path(name)
+        if not path.is_file():
+            raise SourceError(f"{name}: no such file")
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise SourceError(f"{name} is larger than {MAX_FILE_BYTES // 2**20} MiB")
+        out.append((PassingRun(source=str(path)), _decode(path.read_bytes())))
+    return out

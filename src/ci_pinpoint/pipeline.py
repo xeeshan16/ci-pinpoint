@@ -16,7 +16,8 @@ from ci_pinpoint.diagnose import DiagnosisFailedError, diagnose
 from ci_pinpoint.diagnose.groups import GROUPS_PROMPT_VERSION, groups_prompt
 from ci_pinpoint.diagnose.prompt import CHANGES_PROMPT_VERSION, PROMPT_VERSION
 from ci_pinpoint.failures import failure_report
-from ci_pinpoint.heuristics import build_excerpt
+from ci_pinpoint.heuristics import SEED_THRESHOLD, excerpt_and_context, failed_step_tails
+from ci_pinpoint.history import Baseline, PassingRun, build_baseline, history_report
 from ci_pinpoint.injection import flag_lines
 from ci_pinpoint.models import (
     Accounting,
@@ -79,8 +80,12 @@ def _cache_key(
     chat: ChatModel,
     ranker: NamedRanker | None,
     changes: Changes | None,
+    *,
+    baseline: Baseline | None = None,
 ) -> str:
     parts: dict[str, object] = {}
+    if baseline is not None:  # left out without one, so entries stored before stay valid
+        parts["history"] = baseline.digest
     if changes is not None:
         # Same log, different diff: a different question. Kept out of the key
         # without a diff so existing cache entries stay valid.
@@ -136,8 +141,13 @@ def explain(
     cache: BriefCache | None = None,
     env: Mapping[str, str] | None = None,
     changes: Changes | None = None,
+    baseline: Baseline | None = None,
 ) -> Brief:
     """Normalise, select an excerpt and (if a model is given) diagnose one log.
+
+    With ``baseline`` (passing runs of the same job, see :func:`passing_baseline`),
+    lines those runs also printed are set aside before selection, and the brief
+    reports how many error lines are new.
 
     With ``changes`` (the diff that was built), the changed files the log points
     at are ranked, and the model sees the top ones and may blame one. With a
@@ -146,7 +156,11 @@ def explain(
     """
     env = os.environ if env is None else env
     telemetry = get_telemetry()
-    key = _cache_key(raw, settings, chat, ranker, changes) if cache and chat else None
+    key = (
+        _cache_key(raw, settings, chat, ranker, changes, baseline=baseline)
+        if cache and chat
+        else None
+    )
     if cache and key:
         hit = cache.get(key)
         if hit is not None:
@@ -173,8 +187,21 @@ def explain(
                 )
     with telemetry.stage("select", source=raw.source, budget_tokens=settings.budget_tokens):
         rerank_before = ranker_usage(ranker)
-        excerpt = build_excerpt(normalized, settings.budget_tokens, ranker)
+        excerpt, ctx = excerpt_and_context(
+            normalized, settings.budget_tokens, ranker, seen=baseline
+        )
         rerank_usage = ranker_usage(ranker) - rerank_before
+    history = (
+        history_report(
+            ctx.ordered,
+            baseline,
+            (line.no for block in excerpt.blocks for line in block.lines),
+            seed_threshold=SEED_THRESHOLD,
+            tail=(line for tail in failed_step_tails(normalized) for line in tail),
+        )
+        if baseline is not None
+        else None
+    )
     stats = _stats(normalized, excerpt)
     with telemetry.stage("failures", source=raw.source):
         failures = failure_report(normalized)
@@ -198,6 +225,7 @@ def explain(
         accounting=_accounting(chat, rerank_usage, env),
         changes=report,
         failures=failures,
+        history=history,
     )
     log.info(
         "excerpt selected",
@@ -209,6 +237,8 @@ def explain(
             "candidates": excerpt.candidates,
             "ranked_with": brief.ranked_with,
             "failing_tests": failures.total if failures else 0,
+            "set_aside": history.set_aside if history else None,
+            "new_errors": history.new_errors if history else None,
         },
     )
     if chat is None or not excerpt.blocks:
@@ -254,28 +284,62 @@ def explain_all(
     cache: BriefCache | None = None,
     env: Mapping[str, str] | None = None,
     changes: Changes | None = None,
+    baselines: Mapping[str, Baseline] | None = None,
 ) -> list[Brief]:
     """Diagnose several jobs, concurrently when ``settings.concurrency`` allows.
 
     The jobs are independent, so each runs on its own thread; the returned
     briefs keep the order of ``raws``. One job, or a concurrency of 1, runs
     inline. A failing job still returns a brief (with ``error`` set), so one bad
-    job never sinks the batch.
+    job never sinks the batch. ``baselines`` maps a log's source to the passing
+    runs it is compared with.
     """
+    baselines = baselines or {}
     workers = min(settings.concurrency, len(raws))
     if workers <= 1:
         return [
-            explain(raw, settings, chat, ranker=ranker, cache=cache, env=env, changes=changes)
+            explain(
+                raw,
+                settings,
+                chat,
+                ranker=ranker,
+                cache=cache,
+                env=env,
+                changes=changes,
+                baseline=baselines.get(raw.source),
+            )
             for raw in raws
         ]
     results: list[Brief | None] = [None] * len(raws)
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ci-pinpoint") as pool:
         futures = {
             pool.submit(
-                explain, raw, settings, chat, ranker=ranker, cache=cache, env=env, changes=changes
+                explain,
+                raw,
+                settings,
+                chat,
+                ranker=ranker,
+                cache=cache,
+                env=env,
+                changes=changes,
+                baseline=baselines.get(raw.source),
             ): i
             for i, raw in enumerate(raws)
         }
         for future, index in futures.items():
             results[index] = future.result()
     return [brief for brief in results if brief is not None]
+
+
+def passing_baseline(passing: Sequence[tuple[PassingRun, str]], settings: Settings) -> Baseline:
+    """Normalise (and redact, like the failed log) passing runs' logs into a baseline.
+
+    Redaction comes first so a redacted secret matches its placeholder in the failed log.
+    """
+    logs = []
+    for run, text in passing:
+        normalized = normalize(text)
+        if settings.redact:
+            normalized, _ = redact_log(normalized)
+        logs.append((run, normalized))
+    return build_baseline(logs)

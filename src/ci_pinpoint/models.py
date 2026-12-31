@@ -387,6 +387,53 @@ class LogStats(BaseModel):
         return 1.0 - self.excerpt_tokens / self.raw_tokens
 
 
+class PassingRunOut(BaseModel):
+    """A passing run of the same job whose log was compared."""
+
+    source: str
+    same_commit: bool = Field(
+        default=False, description="The run built the same commit as the failed one."
+    )
+
+
+class HistoryReport(BaseModel):
+    """What comparing the failed log with passing runs of the same job found."""
+
+    passing_runs: list[PassingRunOut]
+    set_aside: int = Field(
+        description="Error lines that also appear in a passing run, scored as context only."
+    )
+    set_aside_lines: list[int] = Field(default_factory=list, description="The first 20.")
+    new_errors: int = Field(description="Error lines no passing run printed.")
+    new_error_lines: list[int] = Field(default_factory=list, description="The first 20.")
+    new_tail_lines: list[int] = Field(
+        default_factory=list,
+        description="Other lines at the end of a failed step that no passing run printed "
+        "(the cause often uses no error word). The first 20.",
+    )
+    tail_seen: int = Field(
+        default=0, description="Lines at the end of a failed step a passing run also printed."
+    )
+    excerpt_seen: list[int] = Field(
+        default_factory=list,
+        description="Excerpt lines that look like errors but also appear in a passing "
+        "run (shown as context only).",
+    )
+    passed_on_same_commit: bool = Field(
+        default=False, description="A passing run built the same commit: likely flaky."
+    )
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def nothing_new(self) -> bool:
+        """No error line and no line ending a failed step is new, and something was seen."""
+        return (
+            self.new_errors == 0
+            and not self.new_tail_lines
+            and (self.set_aside > 0 or self.tail_seen > 0)
+        )
+
+
 class Brief(BaseModel):
     """The output of ``ci-pinpoint explain`` for one job."""
 
@@ -427,4 +474,8 @@ class Brief(BaseModel):
         default=None,
         description="Failing tests found in the log, grouped by the cause they share. "
         "Absent when the log reports no failing test.",
+    )
+    history: HistoryReport | None = Field(
+        default=None,
+        description="The comparison with passing runs of the same job, when it was asked for.",
     )

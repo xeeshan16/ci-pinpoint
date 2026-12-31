@@ -20,13 +20,21 @@ from typing import BinaryIO, TextIO
 from ci_pinpoint import __version__
 from ci_pinpoint.cache import clear_cache, default_cache_dir
 from ci_pinpoint.changes import Changes, DiffError, git_diff, read_diff_file
-from ci_pinpoint.config import EMBEDDERS, PROVIDERS, ConfigError, load_settings
+from ci_pinpoint.config import EMBEDDERS, PROVIDERS, ConfigError, Settings, load_settings
 from ci_pinpoint.evaluation import command as eval_command
-from ci_pinpoint.ingest import GitHubError, GitLabError, SourceError, load_sources
+from ci_pinpoint.history import Baseline
+from ci_pinpoint.ingest import (
+    GitHubError,
+    GitLabError,
+    SourceError,
+    load_passing,
+    load_sources,
+    read_passing_files,
+)
 from ci_pinpoint.logging_setup import configure
 from ci_pinpoint.mcp_server import serve_stdio
-from ci_pinpoint.models import Brief
-from ci_pinpoint.pipeline import explain_all
+from ci_pinpoint.models import Brief, RawLog
+from ci_pinpoint.pipeline import explain_all, passing_baseline
 from ci_pinpoint.render import FORMATS, github_annotation, render
 from ci_pinpoint.runtime import Runtime, build_runtime
 from ci_pinpoint.telemetry import configure as configure_telemetry
@@ -110,6 +118,21 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         help="label each excerpt block in the prompt with its CI step and whether that step "
         "reported an error (off by default)",
+    )
+    passing = ex.add_mutually_exclusive_group()
+    passing.add_argument(
+        "--compare-passing",
+        type=int,
+        metavar="N",
+        help="compare each failed GitHub Actions job with up to N passing runs of the same "
+        "job (a passing re-run first) and set aside error lines they also printed",
+    )
+    passing.add_argument(
+        "--passing-log",
+        action="append",
+        metavar="PATH",
+        help="a log of a passing run of the same job, for any CI (repeatable); error "
+        "lines it also printed are set aside",
     )
     ex.add_argument("--show-excerpt", action="store_true", help="print the selected lines too")
     ex.add_argument(
@@ -249,6 +272,7 @@ def run(
                 "step_labels": args.step_labels,
                 "rerank": args.rerank,
                 "concurrency": args.concurrency,
+                "compare_passing": args.compare_passing,
             },
         )
         changes = _load_changes(args, stdin)
@@ -260,6 +284,7 @@ def run(
             timeout_s=settings.timeout_s,
             stdin=stdin,
         )
+        baselines = _baselines(args, raws, settings, env)
     except (ConfigError, SourceError, GitHubError, GitLabError, DiffError) as exc:
         if runtime is not None:
             runtime.close()
@@ -275,6 +300,7 @@ def run(
             cache=runtime.cache,
             env=env,
             changes=changes,
+            baselines=baselines,
         )
     finally:
         runtime.close()
@@ -291,6 +317,28 @@ def run(
         reason = brief.error or "no citation could be verified against the log"
         print(f"ci-pinpoint: {brief.job_name or brief.source}: {reason}", file=err)
     return EXIT_UNDIAGNOSED if undiagnosed else EXIT_OK
+
+
+def _baselines(
+    args: argparse.Namespace, raws: list[RawLog], settings: Settings, env: Mapping[str, str]
+) -> dict[str, Baseline]:
+    """The passing runs each failed log is compared with, by the log's source."""
+    if args.passing_log:
+        baseline = passing_baseline(read_passing_files(args.passing_log), settings)
+        return {raw.source: baseline for raw in raws}
+    if settings.compare_passing <= 0:
+        return {}
+    found = load_passing(
+        raws,
+        settings.compare_passing,
+        env=env,
+        api_url=settings.github_api_url,
+        timeout_s=settings.timeout_s,
+    )
+    for raw in raws:
+        if not found.get(raw.source):
+            log.warning("no passing run of this job found", extra={"source": raw.source})
+    return {source: passing_baseline(runs, settings) for source, runs in found.items() if runs}
 
 
 def _load_changes(args: argparse.Namespace, stdin: BinaryIO | None) -> Changes | None:
