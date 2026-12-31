@@ -112,17 +112,64 @@ def test_not_found_with_token() -> None:
         load_sources(RUN, env={"GITHUB_TOKEN": "t"}, transport=_api(JOBS, status=404))
 
 
-def test_server_error() -> None:
+@pytest.fixture
+def no_sleep(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    waits: list[float] = []
+    monkeypatch.setattr("time.sleep", waits.append)
+    return waits
+
+
+def test_server_error(no_sleep: list[float]) -> None:
+    seen: list[httpx.Request] = []
     with pytest.raises(GitHubError, match="HTTP 500"):
-        load_sources(RUN, env={"GITHUB_TOKEN": "t"}, transport=_api(JOBS, status=500))
+        load_sources(RUN, env={"GITHUB_TOKEN": "t"}, transport=_api(JOBS, status=500, seen=seen))
+    assert len(seen) == 3  # two retries
+    assert no_sleep == [1.0, 2.0]
 
 
-def test_transport_error() -> None:
+def test_transport_error(no_sleep: list[float]) -> None:
     def boom(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("down", request=request)
 
     with pytest.raises(GitHubError, match="request failed"):
         load_sources(RUN, env={"GITHUB_TOKEN": "t"}, transport=httpx.MockTransport(boom))
+    assert len(no_sleep) == 2
+
+
+def test_a_dropped_connection_or_a_429_is_retried() -> None:
+    calls: list[int] = []
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        if len(calls) == 1:
+            raise httpx.ReadError("Connection reset by peer", request=request)
+        if len(calls) == 2:
+            return httpx.Response(429, text="slow down")
+        return httpx.Response(200, json={"id": 456, "name": "tests"})
+
+    waits: list[float] = []
+    client = GitHubActionsClient(
+        token="t", transport=httpx.MockTransport(flaky), sleep=waits.append
+    )
+    ref = parse_run_url(RUN)
+    assert ref is not None
+    assert client.job(ref, 456)["name"] == "tests"
+    assert waits == [1.0, 2.0]
+
+
+def test_client_errors_are_not_retried() -> None:
+    calls: list[int] = []
+
+    def denied(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(403, text="no")
+
+    client = GitHubActionsClient(token="t", transport=httpx.MockTransport(denied), sleep=print)
+    ref = parse_run_url(RUN)
+    assert ref is not None
+    with pytest.raises(GitHubError, match="HTTP 403"):
+        client.job(ref, 1)
+    assert len(calls) == 1
 
 
 def test_unsupported_url_and_missing_file(tmp_path) -> None:  # type: ignore[no-untyped-def]

@@ -13,8 +13,10 @@ to Actions is enough.
 
 from __future__ import annotations
 
+import logging
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,6 +30,12 @@ RUN_URL = re.compile(
 )
 FAILED_CONCLUSIONS = frozenset({"failure", "timed_out"})
 MAX_LOG_BYTES = 64 * 1024 * 1024
+# GET requests are retried on a dropped connection, a timeout, 429 and 5xx: one reset
+# should not end a command that downloads several logs.
+RETRIES = 2
+RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
+
+log = logging.getLogger(__name__)
 
 
 class GitHubError(RuntimeError):
@@ -74,7 +82,11 @@ class GitHubActionsClient:
         api_url: str = "https://api.github.com",
         timeout_s: float = 60.0,
         transport: httpx.BaseTransport | None = None,
+        retries: int = RETRIES,
+        sleep: Callable[[float], None] | None = None,
     ) -> None:
+        self._retries = retries
+        self._sleep = sleep or time.sleep
         headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
@@ -91,11 +103,31 @@ class GitHubActionsClient:
             transport=transport,
         )
 
+    def _send(self, path: str, params: Mapping[str, str | int] | None) -> httpx.Response:
+        """GET with retries (exponential back-off from 1 s) on transient failures."""
+        for attempt in range(self._retries + 1):
+            last = attempt == self._retries
+            try:
+                response = self._client.get(f"{self._api}{path}", params=params)
+            except (httpx.TransportError, httpx.TimeoutException) as exc:
+                if last:
+                    raise GitHubError(f"GitHub request failed: {exc}") from exc
+                reason = str(exc) or type(exc).__name__
+            except httpx.HTTPError as exc:
+                raise GitHubError(f"GitHub request failed: {exc}") from exc
+            else:
+                if response.status_code not in RETRY_STATUS or last:
+                    return response
+                reason = f"HTTP {response.status_code}"
+            log.warning(
+                "GitHub request failed, retrying",
+                extra={"path": path, "reason": reason, "attempt": attempt + 1},
+            )
+            self._sleep(2.0**attempt)
+        raise AssertionError("unreachable")  # pragma: no cover
+
     def _get(self, path: str, params: Mapping[str, str | int] | None = None) -> httpx.Response:
-        try:
-            response = self._client.get(f"{self._api}{path}", params=params)
-        except httpx.HTTPError as exc:
-            raise GitHubError(f"GitHub request failed: {exc}") from exc
+        response = self._send(path, params)
         if response.status_code in (401, 403, 404) and not self._has_token:
             raise GitHubError(
                 f"GitHub returned HTTP {response.status_code} for {path}. Downloading Actions logs "
